@@ -180,10 +180,17 @@ def _resume_existing_enrollment(enrollment_id, user_id=None):
              error=f"404 on refresh_token after 422 on token - email already "
                    f"registered with no resumable enrollment ({e})",
              user_id=user_id)
+        # D-3: WORDED SO IT CAN ACTUALLY BE SHOWN. This named the partner
+        # twice, which made it unshowable for exactly the reason the capacity
+        # rejection was: rep_errors replaces any sentence carrying internals,
+        # and the browser's own filter blanks one that names a vendor. So a
+        # specific, actionable message was being written and then thrown away,
+        # and the rep read the generic sentence instead. Same facts, same two
+        # actions, no vendor name.
         raise PerchEnrollmentInProgressError(
-            "That email address is already registered with Perch and has no "
-            "in-progress enrollment to resume. Use a different email address, "
-            "or check the customer's existing enrollment with Perch."
+            "That email address is already registered and has no in-progress "
+            "enrollment to resume. Use a different email address, or check the "
+            "customer's existing enrollment."
         ) from e
     except Exception as e:
         _log(enrollment_id, "refresh_token", PATH_REFRESH_TOKEN, "PATCH", started,

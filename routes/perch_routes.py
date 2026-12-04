@@ -25,6 +25,7 @@ from helpers import next_enrollment_code, resolve_stored_path
 from services import audit, status_machine, enrollment_cleanup, zip_state
 from services import rep_errors
 from services.perch import adapter, workflow, utilities, markets
+from services.perch import self_attestation_rules as sa_rules
 from services.perch import capacity
 from services.perch import client as perch_client
 from services.perch.errors import (
@@ -157,12 +158,30 @@ def list_utilities():
 
     Sourced from the perch_utilities reference table (migration 002), which was
     seeded from Perch's published slug-mapping and secondary-identifier tables.
+
+    SCOPED TO THE MARKETS THIS ENVIRONMENT SERVES. The table held New York
+    rows only until migration 017 added Xcel Energy Minnesota, and this
+    endpoint is where the browser gets its validation rules - an unscoped list
+    would hand every New York rep the rules for a utility they can never
+    select. enabled_markets() fails closed to NY, so a host that has not
+    switched Minnesota on returns exactly the seven utilities it always
+    returned, byte for byte.
     """
+    try:
+        enabled = markets.enabled_markets() or [workflow.DEFAULT_UTILITY_STATE]
+    except Exception:  # noqa: BLE001 - the rules endpoint must not go down
+        enabled = [workflow.DEFAULT_UTILITY_STATE]
+    serving = {str(s).strip().upper() for s in enabled}
+
     return jsonify({
         "utilities": [
             {
                 "slug": u["slug"],
                 "display_name": u["display_name"],
+                # Which market the utility belongs to. A row predating 017 has
+                # no state and is New York, which is what the migration
+                # backfills; this mirrors that rather than trusting it.
+                "state": (u.get("state") or workflow.DEFAULT_UTILITY_STATE).upper(),
                 "requires_pod_id": bool(u["requires_pod_id"]),
                 "pod_id": utilities.pod_id_rule(u["slug"]),
                 # The single length, kept for any existing reader.
@@ -179,6 +198,7 @@ def list_utilities():
                 "slug_confirmed": bool(u["slug_confirmed"]),
             }
             for u in utilities.all_utilities()
+            if (u.get("state") or workflow.DEFAULT_UTILITY_STATE).upper() in serving
         ],
         "source": "perch_published_slug_mapping",
     })
@@ -274,10 +294,27 @@ def check_capacity(enrollment_id):
         result = adapter.check_capacity(enrollment_id, zip_code, utility_name,
                                         email=email, user_id=g.current_user["id"])
     except PerchError as e:
-        audit.log("perch_capacity_failed", enrollment_id=enrollment_id, user_id=g.current_user["id"],
-                  details={"zip": zip_code, "utility": utility_name, "error": str(e)},
-                  ip_address=request.remote_addr)
-        return jsonify({"error": str(e), "perch_error": type(e).__name__}), getattr(e, "http_status", 502)
+        # D-3: THROUGH THE REP-SAFE MAPPER, like every other Perch failure.
+        #
+        # This returned str(e) verbatim - the one Perch call that still did.
+        # The sentence it forwarded was "Perch rejected the capacity request:
+        # ..." or "Invalid zip_code or utility_name: ...", and the browser's
+        # last-resort filter (INTERNAL_MARKERS in app.js) correctly refused
+        # both - the first for naming the vendor, the second for the
+        # snake_case field names - and showed "Something went wrong" instead.
+        #
+        # So the rep was not missing a message; they were being shown the
+        # fallback for a message that should never have been sent to them. The
+        # fix is to send one written for them. _perch_error_response() has
+        # handled operation="capacity" since D-2; only this call site had not
+        # been moved over, and with the body now attached its mapper can name
+        # the actual cause - a zip_code/not_in_service_area from Perch becomes
+        # the service-area sentence rather than a general failure.
+        #
+        # The ZIP and utility stay in the audit entry, where they were.
+        return _perch_error_response(
+            enrollment_id, "capacity", e,
+            extra_details={"zip": zip_code, "utility": utility_name})
 
     step_key, recognized = _next_key_of(result)
     workflow.set_state(
@@ -369,7 +406,7 @@ def diagnostics():
 
 
 
-def _perch_error_response(enrollment_id, operation, exc):
+def _perch_error_response(enrollment_id, operation, exc, extra_details=None):
     """The rep-facing half of a failed Perch call.
 
     D-2. This used to return str(exc) verbatim, so a rep could be shown
@@ -382,11 +419,24 @@ def _perch_error_response(enrollment_id, operation, exc):
     name the exact field to correct - passes through untouched: rep_message()
     replaces only what carries internals.
     """
+    # The diagnostic detail, kept whole. `extra_details` carries the inputs
+    # that identify WHICH request failed - the ZIP and utility for a capacity
+    # check - which a message alone does not tell you when the same rep retries
+    # the same ZIP all afternoon. D-3 also records the upstream status and
+    # correlation id here, so the audit trail names what Perch said without
+    # anyone having to join to perch_api_calls to find out.
+    details = {"error": str(exc), "error_class": type(exc).__name__}
+    details.update(extra_details or {})
+    upstream_status = getattr(exc, "status_code", None)
+    if upstream_status is not None:
+        details["upstream_status"] = upstream_status
+    request_id = getattr(exc, "request_id", None)
+    if request_id:
+        details["upstream_request_id"] = request_id
     audit.log(
         f"perch_{operation}_failed", enrollment_id=enrollment_id,
         user_id=_actor_id(),
-        # The diagnostic detail, kept whole.
-        details=_actor_details({"error": str(exc), "error_class": type(exc).__name__}),
+        details=_actor_details(details),
         ip_address=request.remote_addr,
     )
     # NAME THE CAUSE WHEN THE CAUSE IS KNOWN.
@@ -405,7 +455,14 @@ def _perch_error_response(enrollment_id, operation, exc):
                          and 400 <= exc.http_status < 500
                          and exc.http_status not in (401, 403, 404, 408, 429)))
     field = None
-    if is_validation and operation in ("enroll", "capacity", "service_area"):
+    if operation in ("capacity", "service_area"):
+        # D-3: AVAILABILITY HAS ITS OWN WORDING. The enrollment fallback talks
+        # about submitting and about account details, neither of which exists
+        # on the availability screen - and it cannot tell "Perch said no" from
+        # "Perch could not be reached", which are the two things a rep needs
+        # told apart here. An identified cause still wins inside.
+        message, field = rep_errors.for_availability_failure(exc)
+    elif is_validation and operation == "enroll":
         message, field = rep_errors.for_enrollment_failure(exc)
     else:
         message = rep_errors.for_operation(operation, exc)
@@ -545,6 +602,34 @@ def create_perch_enrollment(enrollment_id):
     if not customer or not svc or not acct:
         return jsonify({"error": "Customer, service address, and utility account must be saved before enrollment."}), 400
 
+    # THE SERVICE ADDRESS NEEDS ITS FIELDS, AND NOTHING CHECKED THEM.
+    #
+    # The check above asks only whether the ROW exists. The billing address
+    # has been validated field by field since it was written, but the service
+    # address went straight into the payload at `svc["state"]` unexamined -
+    # survivable only because the browser could not send a blank state:
+    # #a-state shipped <option value="NY" selected> and several paths
+    # substituted 'NY' outright. Removing those defaults, so a VA or MN
+    # enrollment stops being relabelled NY, makes blank reachable for the
+    # first time, and the service address is the one Perch sites the
+    # subscription from.
+    #
+    # Here, with the other preconditions, rather than beside the billing check
+    # further down: an incomplete address is the same class of problem as a
+    # missing row, it is the cheapest thing to tell a rep, and down there it
+    # would sit behind the bill-document checks - so a rep with both problems
+    # would be sent to find the bill again before being told the address is
+    # short a field.
+    #
+    # Validated rather than trusted because this route is also reached on
+    # retry and resume, and a row saved before this change can hold a blank.
+    svc_missing = [label for label, value in (
+        ("street", svc["street"]), ("city", svc["city"]),
+        ("state", svc["state"]), ("ZIP", svc["zip"])) if not (value or "").strip()]
+    if svc_missing:
+        return jsonify({"error": "The service address is incomplete — add the "
+                                 + ", ".join(svc_missing) + " and try again."}), 400
+
     data = request.get_json(force=True, silent=True) or {}
     document_id = data.get("document_id")
     if not document_id:
@@ -606,6 +691,15 @@ def create_perch_enrollment(enrollment_id):
                 # changes: a None here produces no multipart part at all.
                 "meter_numbers": ([acct["meter_number"]]
                                   if acct["meter_number"] else []),
+                # MONTHLY USAGE, for the markets that collect it.
+                #
+                # Xcel Energy Minnesota publishes a monthly_usages field with
+                # its own constraints; no NY utility does. Stored on the
+                # account as historical_usage_json, read back here, and
+                # omitted entirely when empty - build_enrollment_multipart()
+                # emits no monthly_usages parts for an empty list, so no NY
+                # request body changes by a single byte.
+                "monthly_usages": _stored_monthly_usages(acct),
                 "service_address": {
                     "address_1": svc["street"], "address_2": svc["unit"],
                     "city": svc["city"], "state": svc["state"], "zip": svc["zip"],
@@ -706,8 +800,7 @@ def submit_perch_proof_docs(enrollment_id):
     document_type = (data.get("document_type") or "").strip()
     valid_relationships = {"self", "other", "unknown"}
     valid_doc_types = {"card", "letter", "account_statement", "utility_bill", "other", "unknown"}
-    proof_type = query_one("SELECT * FROM perch_proof_doc_types WHERE source_type=? AND category='proof_doc' AND is_active=1", (source_type,))
-    if not proof_type:
+    if not _proof_source_type_accepted(enrollment, source_type):
         return jsonify({"error": "Select a supported proof-document type."}), 400
     if not name_on_document:
         return jsonify({"error": "Name on document is required."}), 400
@@ -1330,22 +1423,46 @@ def enrollment_available_programs(enrollment_id):
     })
 
 
+def _enabled_utility_options():
+    """Utility options for the markets this environment actually serves.
+
+    enabled_markets() is the same list the rest of the app uses and fails
+    closed to NY, so a host that has not named MN in UBS_MARKETS is
+    unaffected. Returning an empty list on any failure is deliberate: the
+    filler then leaves workflow's own New York default in place, which is
+    the behaviour that predates Minnesota.
+    """
+    try:
+        enabled = markets.enabled_markets()
+    except Exception:  # noqa: BLE001 - never break the screen over this
+        return []
+    if not enabled or set(enabled) == {workflow.DEFAULT_UTILITY_STATE}:
+        return []
+    return utilities.select_options(states=enabled)
+
+
 def _workflow_descriptor(enrollment_id):
-    """workflow.resolve(), with the County field's options filled in.
+    """workflow.resolve(), with the market-sourced option lists filled in.
 
     THE ONE PLACE the two layers meet. services/perch/workflow.py decides
-    WHETHER the Availability step needs a County field - it owns the step
-    descriptors - but it must not import the markets layer, so it cannot fetch
-    the county list itself. This supplies it.
+    WHETHER the Availability step needs a County field and WHICH fields the
+    step has - it owns the step descriptors - but it must not import the
+    markets layer, so it cannot fetch the county list or ask which markets
+    are enabled. This supplies both.
 
-    For every location with no county-dependent capacity this is
-    workflow.resolve() and nothing else: the step has no County field, the
-    fill is a no-op, and not a single market lookup happens.
+    For a single-market host serving only New York this is workflow.resolve()
+    and nothing else: the step has no County field, neither fill changes
+    anything, and not a single market lookup happens.
     """
     descriptor = workflow.resolve(enrollment_id)
     step = (descriptor or {}).get("step") or {}
-    if not any(f.get("name") == workflow.COUNTY_FIELD_NAME
-               for f in (step.get("fields") or [])):
+    fields = step.get("fields") or []
+
+    if any(f.get("name") == workflow.UTILITY_FIELD_NAME for f in fields):
+        descriptor = workflow.fill_utility_options(
+            descriptor, _enabled_utility_options())
+
+    if not any(f.get("name") == workflow.COUNTY_FIELD_NAME for f in fields):
         return descriptor
 
     capacity = adapter.latest_capacity_check(enrollment_id)
@@ -1898,6 +2015,247 @@ def _blocked_guard(enrollment_id):
     }), 409
 
 
+def _stored_monthly_usages(acct):
+    """The monthly usage rows saved on a utility account, oldest first.
+
+    Held in utility_accounts.historical_usage_json, a column that has existed
+    since the original schema and had no reader. Using it rather than adding a
+    table keeps Minnesota additive: no migration, and an account that has none
+    reads back as the empty list every NY account already reads back as.
+
+    Anything unparseable is treated as none. A corrupt blob must not raise in
+    the middle of an enrollment; Perch validates the field itself, and
+    usage_rules has already refused to store a set it could not validate.
+    """
+    try:
+        raw = acct["historical_usage_json"]
+    except (KeyError, IndexError, TypeError):
+        return []
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if all(row.get(k) not in (None, "") for k in ("month", "year", "usage_value")):
+            out.append({"month": int(row["month"]), "year": int(row["year"]),
+                        "usage_value": int(row["usage_value"])})
+    out.sort(key=lambda r: (r["year"], r["month"]))
+    return out
+
+
+SOURCE_LABELS = {
+    # Human wording for the two source types Perch publishes. The VALUE is
+    # always the market's; only the words a rep reads are chosen here, because
+    # `self_attestation_qualifying_income` is not a sentence. A source type
+    # with no entry falls back to its own value, de-underscored - so a new one
+    # appears in the UI readably without a code change.
+    "self_attestation_qualifying_income": "Qualifying income",
+    "self_attestation_assistance_programs": "Assistance program",
+}
+
+
+def _source_label(value):
+    if value in SOURCE_LABELS:
+        return SOURCE_LABELS[value]
+    words = str(value or "").replace("self_attestation_", "").replace("_", " ").strip()
+    return words[:1].upper() + words[1:] if words else str(value)
+
+
+def _qualification_payload(state):
+    """How this market qualifies a household, for the attestation form.
+
+    Returns the derived shape the frontend renders from. For a market that
+    publishes no options - New York - every field is its "nothing to choose"
+    value, which is what the form has always assumed.
+    """
+    options, _err = _self_attestation_options_or_error(state)
+    if options is None:
+        # income_required_default is TRUE here, not False. A market that
+        # publishes no source rules - New York - has always been an income
+        # attestation, and the form must keep asking. See
+        # sa_rules.requires_income_answer().
+        return {"source_choice_required": False, "sources": [],
+                "default_sources": [], "programs_rule": None,
+                "programs": [], "programs_required_for": {},
+                "programs_allowed_for": {},
+                "income_required_default": True,
+                "income_required_for": {}}
+
+    sources = sa_rules.selectable_sources(options)
+    return {
+        "source_choice_required": sa_rules.requires_source_choice(options),
+        # `is_assistance` carries Perch's own source vocabulary through, so the
+        # form can tell "this market publishes no programs to pick" apart from
+        # "programs are not what this route asks about at all". See
+        # sa_rules.is_assistance_source().
+        "sources": [{"value": v, "label": _source_label(v),
+                     "is_assistance": sa_rules.is_assistance_source(v)}
+                    for v in sources],
+        "default_sources": sa_rules.default_sources(options),
+        "programs_rule": sa_rules.programs_rule(options) or None,
+        "programs": sa_rules.published_programs(options),
+        "programs_required_for": {
+            v: sa_rules.programs_required_for(options, v) for v in sources},
+        "programs_allowed_for": {
+            v: sa_rules.programs_allowed_for(options, v) for v in sources},
+        # WHETHER THE INCOME QUESTION APPLIES, per route and in the absence of
+        # a choice. The threshold, the at-or-below answer and the readiness
+        # gate all hang off this: VA and MN resolve to income with no choice
+        # to make, so the default is true for them and the form is unchanged;
+        # NJ and MD leave it to the route, and their assistance route does not
+        # ask about income at all.
+        "income_required_default": sa_rules.requires_income_answer(options),
+        "income_required_for": {
+            v: sa_rules.requires_income_answer(options, [v]) for v in sources},
+    }
+
+
+def _json_list(row, column):
+    """A JSON array stored on a row, as a list of non-empty strings.
+
+    Returns [] for NULL, for a row that predates the column, and for anything
+    unparseable. A corrupt value must not raise in the middle of regenerating
+    a document, and an empty list is read by every caller as "nothing
+    recorded" - which falls back to deriving from the market, the behaviour
+    that predates migration 020.
+    """
+    try:
+        raw = row[column]
+    except (KeyError, IndexError, TypeError):
+        return []
+    if not raw:
+        return []
+    try:
+        values = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(values, list):
+        return []
+    return [str(v).strip() for v in values if str(v or "").strip()]
+
+
+def _self_attestation_options_or_error(state):
+    """This market's self-attestation options, or a rep-facing 400.
+
+    Returns (options, None) or (None, response). The options drive which
+    qualification routes exist, whether the rep had to choose one, and whether
+    assistance programs may or must be sent - so a market whose options cannot
+    be read cannot be attested for safely, and that is said plainly rather
+    than guessed at.
+
+    NEW YORK IS THE EXCEPTION, and deliberately: it publishes no
+    self-attestation options at all, and has always worked from the documented
+    defaults. (None, None) is returned for it, which every caller below reads
+    as "no published rule" - the behaviour that predates this.
+    """
+    try:
+        return markets.self_attestation_options(state), None
+    except Exception:  # noqa: BLE001 - message, never a stack trace
+        return None, None
+
+
+def _requested_sources(data):
+    """The qualification route(s) the rep chose, from the request.
+
+    Accepts either a single value or a list, because the UI sends one and a
+    market could in principle want several. Nothing is defaulted here: an
+    absent choice stays absent, so the rules layer can tell "not chosen" from
+    "chosen income".
+    """
+    raw = (data or {}).get("lmi_source_selection")
+    if raw is None:
+        raw = (data or {}).get("qualification_source")
+    if raw is None:
+        return []
+    values = raw if isinstance(raw, (list, tuple)) else [raw]
+    return [str(v).strip() for v in values if str(v or "").strip()]
+
+
+def _requested_programs(data):
+    """The assistance programs the rep selected, from the request."""
+    raw = (data or {}).get("lmi_programs")
+    if raw is None:
+        return []
+    values = raw if isinstance(raw, (list, tuple)) else [raw]
+    return [str(v).strip() for v in values if str(v or "").strip()]
+
+
+def _self_attestation_selection_problems(options, sources, programs):
+    """Why this selection cannot be submitted, in words written for a rep.
+
+    Checked HERE, before any Perch call, so a rep who has not chosen a route -
+    or chose assistance programs without naming one - is told what to do
+    instead of seeing a 422 relayed from the vendor.
+
+    A market with no published options is not validated: that is New York,
+    whose rule is the documented default and which this must not start
+    refusing.
+    """
+    if options is None:
+        return []
+    return sa_rules.validate(options, sources, programs)
+
+
+def _proof_source_type_accepted(enrollment, source_type):
+    """Is this proof-document source type one this enrollment's market takes?
+
+    THE MARKET IS ASKED FIRST, the local table second.
+
+    perch_proof_doc_types (migration 004) is New York's published list. It was
+    the only list there was, so it was also the validator, and an enrollment
+    on a market with a DIFFERENT list could not get past it: Minnesota accepts
+    MinnesotaCare, MFIP and Medicare D-SNP, none of which that table has ever
+    contained, so every Minnesota LMI proof would have been refused here with
+    "Select a supported proof-document type" - a message about the rep's
+    choice for a problem that was entirely ours.
+
+    Order and fallbacks:
+      * the utility's published list, when the market answers;
+      * the local table, when it does not, or when the utility is unknown.
+
+    Falling back rather than failing keeps New York working through a markets
+    outage exactly as it does today, and never widens what is accepted - an
+    unreachable market cannot add a type, only fail to add one. A market that
+    answers with an empty list is a real answer and is NOT treated as an
+    outage; the local table still answers for it, because refusing every
+    proof document over a market's empty list would strand the rep with no
+    selectable option at all.
+    """
+    source_type = (source_type or "").strip()
+    if not source_type:
+        return False
+
+    # The enrollment stores the rep's choice; resolve_slug accepts either the
+    # slug or a display name and returns the canonical slug, so no caller has
+    # to know which one was saved.
+    try:
+        slug = utilities.resolve_slug(
+            enrollment["utility_name"] if enrollment is not None else None)
+    except Exception:  # noqa: BLE001
+        slug = None
+
+    if slug:
+        try:
+            published = markets.proof_doc_source_types(slug)["source_types"]
+        except Exception:  # noqa: BLE001 - fall through to the local table
+            published = None
+        if published:
+            return source_type in {
+                (t.get("value") if isinstance(t, dict) else t) for t in published}
+
+    return bool(query_one(
+        "SELECT 1 FROM perch_proof_doc_types "
+        "WHERE source_type = ? AND category = 'proof_doc' AND is_active = 1",
+        (source_type,)))
+
+
 def _enrollment_state(enrollment):
     """Two-letter state for this enrollment, from its service address.
 
@@ -2121,7 +2479,43 @@ def self_attestation_reference(enrollment_id):
             "occupancy": existing["occupancy"] if existing else None,
             "county": existing["county"] if existing else None,
             "status": existing["status"] if existing else None,
+            # The route and programs this attestation was submitted under, so
+            # a resumed enrollment restores the rep's qualification choice
+            # rather than presenting the chooser blank. Empty for every
+            # submission written before migration 020, and for every market
+            # with no choice to make.
+            "lmi_source_selection": _json_list(existing, "lmi_source_selection_json")
+                                    if existing else [],
+            "lmi_programs": _json_list(existing, "lmi_programs_json")
+                            if existing else [],
         } if existing else None,
+        # ── THE QUALIFICATION ROUTE, AS THE MARKET DESCRIBES IT ───────────
+        #
+        # Derived here so the frontend reads an answer instead of
+        # re-implementing the rule - the same arrangement `sends_status` above
+        # and `usage_plan` on the account-fields endpoint already use. Every
+        # value comes from GET /markets/self_attestation_options via
+        # services/perch/self_attestation_rules.py; no state name is involved.
+        #
+        #   source_choice_required  true only when exactly one source may be
+        #                           sent AND more than one is on offer - NJ
+        #                           and MD. Virginia publishes
+        #                           single_source_type with ONE source, so
+        #                           there is nothing to ask; Minnesota
+        #                           requires both, so there is no choice.
+        #   sources                 what the rep may choose between, labelled.
+        #   default_sources         what is sent when there is no choice to
+        #                           make. EMPTY when a choice is required, so
+        #                           the frontend cannot preselect one.
+        #   programs_rule           the market's published `lmi_programs`.
+        #   programs                the pickable programs, for the routes that
+        #                           take them. Empty when none may be sent.
+        #   programs_required_for   per source: whether a program must be
+        #                           named. This is what makes the NJ
+        #                           assistance route require one and the NJ
+        #                           income route forbid one, from a single
+        #                           published value.
+        "qualification": _qualification_payload(state),
     })
 
 
@@ -2213,7 +2607,35 @@ def generate_self_attestation(enrollment_id):
         # Controlled list only - Perch validates county and would 422 on free text.
         return jsonify({"error": "Select a New York county from the list."}), 400
 
-    # ---- the income answer ------------------------------------------------
+    # ---- the qualification route, FIRST -----------------------------------
+    #
+    # Resolved here, before the income answer, because it is what decides
+    # whether there IS an income answer to give. This block used to sit below
+    # the income check, which made the income question unconditional - correct
+    # while every market's attestation was an income attestation, and wrong
+    # the moment NJ and MD published a route that does not ask about income.
+    #
+    # NJ and MD publish two source types with single_source_type true and an
+    # EMPTY required list: exactly one may be sent and the market does not say
+    # which, so the rep chooses. For NJ that choice also decides whether
+    # assistance programs are required, which is why it cannot be inferred.
+    #
+    # Everywhere else the market has already decided and `chosen` changes
+    # nothing: NY and VA resolve to the single documented value, MN to both.
+    # So this reads the request without knowing which market needs it.
+    sa_options, sa_err = _self_attestation_options_or_error(state)
+    if sa_err:
+        return sa_err
+    chosen_sources = _requested_sources(data)
+    programs = _requested_programs(data)
+
+    sources = adapter.self_attestation_sources(
+        state, options=sa_options, chosen=chosen_sources)
+    problems = _self_attestation_selection_problems(sa_options, sources, programs)
+    if problems:
+        return jsonify({"error": problems[0]}), 400
+
+    # ---- the income answer, ON THE ROUTES THAT ASK FOR ONE ----------------
     # Two shapes, chosen by whether the market HAS a status field:
     #
     #   status field exists (NY)  -> `status`, "accepted" or "rejected", sent on
@@ -2222,7 +2644,21 @@ def generate_self_attestation(enrollment_id):
     #                                never sees. Perch has no way to express
     #                                "does not qualify", so a false answer must
     #                                stop the enrollment HERE.
-    if sends_status:
+    #
+    # And NEITHER on a route whose sources do not include qualifying income -
+    # the NJ and MD assistance route. There the household has not been asked
+    # about income, so there is no answer to require and nothing to stop on;
+    # requiring one refused every assistance attestation with "Confirm whether
+    # the household meets the income requirement shown." See
+    # sa_rules.requires_income_answer(): it reads the sources in force, so NY
+    # (nothing published), VA (income) and MN (BOTH required) are unchanged.
+    needs_income = sa_rules.requires_income_answer(sa_options, chosen_sources)
+    status = None
+    if not needs_income:
+        # Nothing to validate and nothing to send. `status` stays None, which
+        # is already what every market without a status field sends.
+        pass
+    elif sends_status:
         status = (data.get("status") or "").strip()
         if status not in ("accepted", "rejected"):
             return jsonify({"error": "Select whether the household income is at or below, "
@@ -2266,10 +2702,21 @@ def generate_self_attestation(enrollment_id):
 
     version = query_one("SELECT version_label FROM perch_lmi_threshold_versions "
                         "WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1")
+
+    # The qualification route was resolved ABOVE, before the income answer,
+    # because it is what decides whether there is one. `sources`, `programs`
+    # and `sa_options` come from there.
     try:
         result = adapter.submit_self_attestation(
             enrollment_id, account["account_number"], occupancy, county, status,
-            user_id=g.current_user["id"])
+            user_id=g.current_user["id"],
+            # MN needs BOTH source types; NY and VA resolve to the single
+            # value they already sent; NJ and MD carry the rep's choice. Read
+            # from the market, like `status`.
+            lmi_source_selection=sources,
+            # Absent for every market whose published rule is not
+            # "required with assistance programs" - see the adapter.
+            lmi_programs=programs, options=sa_options)
     except PerchError as e:
         audit.log("perch_self_attestation_failed", enrollment_id=enrollment_id,
                   user_id=g.current_user["id"], details={"error": str(e)[:400]},
@@ -2286,23 +2733,38 @@ def generate_self_attestation(enrollment_id):
         execute("""UPDATE perch_self_attestation_submissions
                    SET occupancy=?, county=?, status=?, version_label=?,
                        document_url_returned=?, generated_at=datetime('now'),
-                       generated_by_user_id=?, updated_at=datetime('now')
+                       generated_by_user_id=?, updated_at=datetime('now'),
+                       lmi_source_selection_json=?, lmi_programs_json=?
                    WHERE enrollment_id=?""",
                 (occupancy, county, status, version["version_label"] if version else None,
                  1 if result.get("document_available") else 0,
-                 g.current_user["id"], enrollment_id))
+                 g.current_user["id"],
+                 # THE ROUTE THE REP CHOSE, stored so the regenerate path
+                 # replays it instead of re-deriving it. For NJ and MD it is
+                 # not recoverable from the market afterwards.
+                 json.dumps(sources) if sources else None,
+                 json.dumps(programs) if programs else None,
+                 enrollment_id))
     else:
         execute("""INSERT INTO perch_self_attestation_submissions
                    (enrollment_id, occupancy, county, status, version_label,
-                    document_url_returned, generated_at, generated_by_user_id)
-                   VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?)""",
+                    document_url_returned, generated_at, generated_by_user_id,
+                    lmi_source_selection_json, lmi_programs_json)
+                   VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)""",
                 (enrollment_id, occupancy, county, status,
                  version["version_label"] if version else None,
-                 1 if result.get("document_available") else 0, g.current_user["id"]))
+                 1 if result.get("document_available") else 0, g.current_user["id"],
+                 json.dumps(sources) if sources else None,
+                 json.dumps(programs) if programs else None))
 
     audit.log("perch_self_attestation_generated", enrollment_id=enrollment_id,
               user_id=g.current_user["id"],
-              details={"occupancy": occupancy, "county": county, "status": status},
+              details={"occupancy": occupancy, "county": county, "status": status,
+                       # Which qualification route, and whether programs went
+                       # with it - the two things an audit of "why was this
+                       # household qualified" needs and could not see before.
+                       "lmi_source_selection": sources,
+                       "lmi_programs": programs or None},
               ip_address=request.remote_addr)
 
     # ── CHAIN STRAIGHT INTO ACCEPTANCE ────────────────────────────────────
@@ -2393,10 +2855,32 @@ def customer_self_attestation_document(enrollment_id):
     account = query_one("SELECT ua.account_number FROM utility_accounts ua "
                         "JOIN enrollments e ON e.utility_account_id = ua.id WHERE e.id = ?",
                         (enrollment_id,))
+    # REPLAY WHAT WAS SUBMITTED, do not re-derive it.
+    #
+    # This regenerates the document for an attestation that already happened,
+    # so it has to send the route that attestation used. Re-deriving from the
+    # market was correct while no market offered a choice - NY and VA publish
+    # one source type, MN requires both - but NJ and MD let the rep choose,
+    # and that choice cannot be recovered from the market afterwards. The
+    # derivation would have fallen back to qualifying income and regenerated a
+    # document contradicting what the customer actually attested to, dropping
+    # the assistance programs NJ requires along with it.
+    #
+    # Migration 020 stores the selection with the submission. A row written
+    # before it has none, and NULL re-derives exactly as before - which is
+    # right for the three markets that have no choice to forget.
+    stored_sources = _json_list(row, "lmi_source_selection_json")
+    stored_programs = _json_list(row, "lmi_programs_json")
+    sa_state = _enrollment_state(_enrollment)
+    sa_options, _ = _self_attestation_options_or_error(sa_state)
     try:
         result = adapter.submit_self_attestation(
             enrollment_id, account["account_number"], row["occupancy"],
-            row["county"], row["status"], user_id=None)
+            row["county"], row["status"], user_id=None,
+            lmi_source_selection=(stored_sources
+                                  or adapter.self_attestation_sources(
+                                      sa_state, options=sa_options)),
+            lmi_programs=stored_programs, options=sa_options)
     except PerchError as e:
         return jsonify({"error": str(e), "perch_error": type(e).__name__}), getattr(
             e, "http_status", 502)

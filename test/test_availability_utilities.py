@@ -183,9 +183,15 @@ def main():
     # exercised the fallback path.
     check("NY answered from the local reference table when Perch had no data",
           j["source"] == "local_table")
+    # "The same table" now means its NEW YORK rows. perch_utilities gained a
+    # `state` column in migration 017, when Xcel Energy Minnesota became the
+    # first non-NY row in it - and without that filter this screen offered a
+    # Minnesota utility to a New York rep, which is what this check caught.
     check("  ...which is the same table the screen used before this change",
           [o["value"] for o in j["options"]]
-          == [o["value"] for o in utilities.select_options()])
+          == [o["value"] for o in utilities.select_options(state="NY")])
+    check("  ...and no out-of-state utility reached the NY list",
+          not any(o["value"] == "xcel-energy-mn" for o in j["options"]))
 
     section("3c. AN OUT-OF-MARKET ZIP FAILS CLOSED")
     # CHANGED DELIBERATELY by the market gate. These ZIPs used to come back 503,

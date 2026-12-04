@@ -27,6 +27,10 @@ JS = open(os.path.join(ROOT, "static", "js", "app.js"), encoding="utf-8").read()
 HTML = open(os.path.join(ROOT, "templates", "index.html"), encoding="utf-8").read()
 CLIENT = open(os.path.join(ROOT, "services", "perch", "client.py"), encoding="utf-8").read()
 ADAPTER = open(os.path.join(ROOT, "services", "perch", "adapter.py"), encoding="utf-8").read()
+# The pure rules module the adapter asks. Read here so the assertions below
+# can pin WHERE the market is read, not merely that it is.
+SA_RULES = open(os.path.join(ROOT, "services", "perch",
+                             "self_attestation_rules.py"), encoding="utf-8").read()
 BASE = "https://staging.api.perchenergy.com/affiliate_partners/v1/enrollments"
 
 SENT = []
@@ -54,9 +58,20 @@ def restore_perch():
 
 def stub_perch():
     """Stub ONLY the two Perch calls; every Dalton layer runs for real."""
-    def gen(eid, acct, occ, county, status, user_id=None):
+    # lmi_source_selection is RECORDED, not merely tolerated. It became a
+    # parameter when Minnesota turned out to need TWO source types where NY and
+    # VA need one, so what this market actually sends is worth asserting rather
+    # than swallowing into **kwargs.
+    def gen(eid, acct, occ, county, status, user_id=None,
+            lmi_source_selection=None, lmi_programs=None, options=None):
         SENT.append({"op": "generate", "utility_account_number": acct,
-                     "occupancy": occ, "county": county, "status": status})
+                     "occupancy": occ, "county": county, "status": status,
+                     "lmi_source_selection": lmi_source_selection,
+                     # Captured so this suite can assert that New York sends
+                     # NO programs - the NJ/MD work added the parameter, and
+                     # a stub that silently swallowed it would report a pass
+                     # whatever the route did with it.
+                     "lmi_programs": lmi_programs})
         return {"next_step_url": BASE + "/lmi/self_attestation/accept",
                 "document_available": True,
                 "raw": {"self_attestation": {"utility_account_number": acct,
@@ -144,9 +159,41 @@ def _main():
     check("  ...occupancy sent as an int", sent["occupancy"] == 4)
     check("  ...county sent verbatim", sent["county"] == "Ulster County")
     check("  ...status is the documented enum value", sent["status"] == "accepted")
-    check("lmi_source_selection is always the single documented value",
+    # THE SOURCES ARE THE MARKET'S ANSWER NOW, NOT A CONSTANT.
+    #
+    # This used to assert the literal `"lmi_source_selection":
+    # [SELF_ATTESTATION_SOURCE]` in the adapter. Minnesota ended that: Perch
+    # staging publishes TWO required source types for MN with
+    # single_source_type false, so a hardcoded one-element list is a 422 there.
+    #
+    # What matters for New York is unchanged and is now asserted on BEHAVIOUR -
+    # what this market actually sent - rather than on a line of source. The
+    # documented value remains the fallback for a market that publishes
+    # nothing, which is what keeps an unreachable markets API from emptying
+    # the field.
+    check("NY still sends exactly the single documented value",
+          sent["lmi_source_selection"] == ["self_attestation_qualifying_income"])
+    # THE RULE MOVED, AND THAT IS THE POINT.
+    #
+    # This asserted that adapter.py itself read `required_source_types`. New
+    # Jersey and Maryland made the rule too big for the adapter to hold: they
+    # publish an EMPTY required list with single_source_type true, so the
+    # route is the rep's choice, and whether assistance programs are required
+    # then depends on which route they picked. That is now one pure module -
+    # services/perch/self_attestation_rules.py - which the adapter asks.
+    #
+    # So the assertion follows it: the adapter still exposes the function, the
+    # reading happens in exactly one place, and that place is not the adapter.
+    check("  ...read from the market rather than hardcoded",
+          "def self_attestation_sources(" in ADAPTER
+          and "sa_rules.resolve_sources(" in ADAPTER
+          and '"required_source_types"' in SA_RULES)
+    check("  ...in ONE place, so two layers cannot disagree",
+          ADAPTER.count('"required_source_types"') == 0
+          and SA_RULES.count('.get("required_source_types")') == 1)
+    check("  ...with the documented value still the fallback",
           'SELF_ATTESTATION_SOURCE = "self_attestation_qualifying_income"' in ADAPTER
-          and '"lmi_source_selection": [SELF_ATTESTATION_SOURCE]' in ADAPTER)
+          and "return [SELF_ATTESTATION_SOURCE]" in ADAPTER)
     check("  ...and status is validated before any Perch call",
           'if status not in SELF_ATTESTATION_STATUSES' in ADAPTER)
     check("the client wraps it under self_attestation",

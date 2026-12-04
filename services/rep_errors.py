@@ -83,6 +83,22 @@ def rep_message(source, fallback):
 AVAILABILITY_UNAVAILABLE = (
     "Availability could not be checked right now. Please try again.")
 
+#: D-3. A REJECTED availability check, as distinct from one that could not be
+#: completed. The two need opposite actions, which is why they need different
+#: sentences: "please try again" is right when Perch could not be reached, and
+#: wrong when Perch answered and said no. There the rep has to change
+#: something - and retrying the same ZIP is precisely what happened, because
+#: the only sentence available said to try again.
+#:
+#: Naming the ZIP and the utility is not a guess about the cause. The capacity
+#: request carries ONLY zip_code and utility_name, so a 4xx rejection of it
+#: cannot be about anything else; both are on screen and either is
+#: correctable. That is read off the request's own shape, not off the
+#: partner's prose - no sentence from Perch is ever forwarded.
+AVAILABILITY_NOT_ELIGIBLE = (
+    "This ZIP code and utility aren't eligible for enrollment together. "
+    "Check the ZIP code, or pick the utility shown on the customer's bill.")
+
 MARKET_DATA_UNAVAILABLE = (
     "We couldn't load the available county information. Please try again.")
 
@@ -461,3 +477,38 @@ def for_enrollment_failure(source):
     if came_from_partner(source):
         return ENROLLMENT_NOT_ACCEPTED, None
     return rep_message(source, ENROLLMENT_NOT_ACCEPTED), None
+
+
+def for_availability_failure(source):
+    """(message, field_id) for a failed AVAILABILITY check.
+
+    D-3. for_enrollment_failure()'s fallback talks about submitting an
+    enrollment and reviewing account details. On the availability screen that
+    is wrong twice over: nothing has been submitted, and the rep has not
+    reached the account fields yet - the screen holds an email, a ZIP and a
+    utility. A Dominion rep who could not enroll one ZIP was told to check
+    details that were not on the page.
+
+    The identified cause still wins where there is one, so Perch's
+    zip_code/not_in_service_area keeps producing the service-area sentence.
+    What changes is the fallback, and it splits on whether Perch ANSWERED:
+
+      rejected (4xx)  -> the ZIP/utility pair is not eligible; change one
+      unavailable     -> could not be checked; try again
+
+    Both are ours, and neither forwards partner prose.
+    """
+    message, field = classify_validation(source)
+    if message:
+        return message, field
+
+    status = getattr(source, "http_status", None)
+    rejected = (type(source).__name__ == "PerchValidationError"
+                or (isinstance(status, int) and 400 <= status < 500
+                    and status not in (401, 403, 404, 408, 429)))
+    fallback = AVAILABILITY_NOT_ELIGIBLE if rejected else AVAILABILITY_UNAVAILABLE
+    if came_from_partner(source):
+        return fallback, None
+    # A sentence UBS wrote for a rep - the 5-digit ZIP check, the unrecognized
+    # utility message - is better than any general one and is kept.
+    return rep_message(source, fallback), None

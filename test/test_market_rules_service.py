@@ -426,16 +426,22 @@ def main():
     rules = [r for r in app.url_map.iter_rules() if str(r.rule).startswith("/api/markets")]
     urls = sorted(set(str(r.rule) for r in rules))
     # Flask registers one Rule per view, so /api/markets/cache contributes two
-    # (GET stats, DELETE clear) for one URL: 7 URLs across 8 rules.
+    # (GET stats, DELETE clear) for one URL: 8 URLs across 9 rules.
     #
     # utility-options was added with the Availability fix: it answers
     # ZIP -> state -> utilities in one round trip for that screen. Counted here
     # so a route cannot be added to this blueprint without this suite noticing.
-    check(f"7 market URLs across 8 rules (got {len(urls)} / {len(rules)})",
-          len(urls) == 7 and len(rules) == 8)
+    #
+    # proof-doc-source-types was added with Minnesota. perch_proof_doc_types
+    # is New York's published list, and MN accepts three documents that have
+    # never been in it (MinnesotaCare, MFIP, Medicare D-SNP), so the accepted
+    # set has to come from the market like every other per-market rule here.
+    check(f"8 market URLs across 9 rules (got {len(urls)} / {len(rules)})",
+          len(urls) == 8 and len(rules) == 9)
     check("  ...the data endpoints are the expected ones",
           urls == ["/api/markets/cache", "/api/markets/counties",
                    "/api/markets/county-income-limits",
+                   "/api/markets/proof-doc-source-types",
                    "/api/markets/self-attestation-options",
                    "/api/markets/utilities", "/api/markets/utility-account-fields",
                    "/api/markets/utility-options"])

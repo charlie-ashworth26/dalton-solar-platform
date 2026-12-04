@@ -17,7 +17,8 @@ from datetime import datetime
 
 from db import query, query_one, execute
 from services.perch.config import get_perch_client, get_api_mode
-from services.perch import token_manager, utilities, markets
+from services.perch import token_manager, utilities, markets, usage_rules
+from services.perch import self_attestation_rules as sa_rules
 # Imported under a distinct name on purpose: several functions here already use
 # `capacity` as a local variable for a stored capacity-check row, and a module
 # called `capacity` would be shadowed inside exactly the functions that need it.
@@ -71,6 +72,41 @@ def set_token_email(enrollment_id, email):
             (email, enrollment_id))
 
 
+def _upstream_diagnostics(exc):
+    """What Perch actually returned on a failed call, for the stored record.
+
+    D-3. The client attaches the response to every non-2xx it raises; this
+    shapes it for perch_api_calls.response_json, which previously held None for
+    a failed capacity check. Returns None when nothing was attached, so a
+    caller that raised before any HTTP call still records nothing rather than
+    an empty envelope that looks like a reply.
+
+    The body is Perch's own, already run through redact_body() by
+    attach_response_diagnostics. The request side - which carries our
+    credentials - is never touched here.
+    """
+    status = getattr(exc, "status_code", None)
+    body_json = getattr(exc, "body_json", None)
+    body_text = getattr(exc, "body_text", None)
+    request_id = getattr(exc, "request_id", None)
+    if status is None and body_json is None and body_text is None:
+        return None
+    record = {"upstream_status": status}
+    if body_json is not None:
+        record["body"] = body_json
+    elif body_text:
+        # Truncated: a stored diagnostic, not an archive. An HTML error page
+        # from a gateway can be megabytes and says nothing past its first line.
+        record["body_text"] = str(body_text)[:2000]
+    if request_id:
+        # The correlation id to quote to Perch support, if the gateway sent one.
+        record["request_id"] = request_id
+    content_type = getattr(exc, "content_type", None)
+    if content_type:
+        record["content_type"] = content_type
+    return record
+
+
 def check_capacity(enrollment_id, zip_code, utility_input, email=None, user_id=None):
     """POST /capacity through the adapter.
 
@@ -116,9 +152,17 @@ def check_capacity(enrollment_id, zip_code, utility_input, email=None, user_id=N
             except (MarketDataUnavailable, PerchValidationError):
                 confirmed = False
         if not confirmed:
+            # D-3: WORDED FOR THE REP, because it now reaches one.
+            #
+            # This said "Perch matches utilities by slug; pick one from the
+            # supported list" - accurate, actionable, and unshowable: naming
+            # the vendor meant rep_errors replaced it and the browser's filter
+            # would have blanked it anyway, so the rep got the generic sentence
+            # instead of being told to pick from the list. Same instruction,
+            # without the vendor or the word for its identifier.
             raise PerchValidationError(
-                f"'{utility_input}' is not a recognized utility. Perch matches utilities by slug; "
-                "pick one from the supported list.")
+                f"'{utility_input}' is not a recognized utility. Pick the "
+                "utility from the supported list for this ZIP code.")
         utility_slug = candidate
 
     client = get_perch_client()
@@ -156,9 +200,22 @@ def check_capacity(enrollment_id, zip_code, utility_input, email=None, user_id=N
     except PerchNoCapacityError as e:
         no_capacity, status_for_log, error_for_log = True, 503, str(e)
     except PerchError as e:
+        # D-3: RECORD WHAT PERCH ACTUALLY SAID.
+        #
+        # This recorded `response_json=None`, so a rejected ZIP left a row
+        # saying only "a 400 happened" - the reason was gone, and the same ZIP
+        # failing repeatedly produced no more information the tenth time than
+        # the first. The body now comes from the exception (the client attaches
+        # it on every non-2xx) and lands in the column that exists for it.
+        #
+        # Two statuses, deliberately both: `status_code` stays UBS's mapped
+        # status, which is what every existing reader of this table expects,
+        # and the upstream status is recorded beside the body rather than
+        # replacing it.
         record_api_call(
             enrollment_id=enrollment_id, operation="check_capacity", endpoint=PATH_CAPACITY,
-            http_method="POST", request_json=payload, response_json=None,
+            http_method="POST", request_json=payload,
+            response_json=_upstream_diagnostics(e),
             status_code=getattr(e, "http_status", None),
             duration_ms=int((datetime.now() - started).total_seconds() * 1000),
             error_message=str(e), initiated_by_user_id=user_id,
@@ -1360,9 +1417,52 @@ def create_enrollment(enrollment_id, enrollment_payload, user_id=None):
         capacity["utility_slug"], account_number)
     if account_error:
         raise _rep_validation_error(account_error, "utility_account_number")
-    pod_error = utilities.validate_pod_id(capacity["utility_slug"], acct.get("secondary_account_identifier"))
-    if pod_error:
-        raise _rep_validation_error(pod_error, "secondary_account_identifier")
+    # THE LOCAL POD RULE SPEAKS ONLY WHERE THE MARKET DOES NOT.
+    #
+    # perch_utilities calls this column pod_id and validate_pod_id() words its
+    # messages that way, which is correct for NYSEG and RG&E and wrong for
+    # Xcel Energy Minnesota, where the same field is a PREMISES NUMBER. The
+    # two rules happen to agree there - nine digits either way - so the only
+    # difference a rep would ever see is being told to fix a "POD ID" that is
+    # not on their bill under that name.
+    #
+    # Where the market publishes a rule for this field it is both the stricter
+    # statement and the one that will actually reject the enrollment, so it is
+    # the one that speaks; the block below applies it. Where the market
+    # publishes nothing, or cannot be reached, the local rule runs exactly as
+    # it always has.
+    try:
+        secondary_published = markets.field_is_required(
+            capacity["utility_slug"], "secondary_account_identifier")
+    except Exception:  # noqa: BLE001 - an outage keeps the local rule
+        secondary_published = False
+    if not secondary_published:
+        pod_error = utilities.validate_pod_id(
+            capacity["utility_slug"], acct.get("secondary_account_identifier"))
+        if pod_error:
+            raise _rep_validation_error(pod_error, "secondary_account_identifier")
+
+    # MONTHLY USAGE, for a market that collects it.
+    #
+    # Checked here, against the constraints THE MARKET PUBLISHED, so a rep is
+    # told "include at least one of these recent months" rather than having
+    # Perch reject the enrollment with a 422 after the bill has been uploaded.
+    # usage_rules holds the arithmetic and nothing else does; no window, floor
+    # or cutoff is written into this file.
+    #
+    # A market that publishes no monthly_usages field skips all of it, which
+    # is every NY utility, and a market-data outage skips it too - Perch
+    # remains the authority on its own field.
+    try:
+        fields = markets.utility_account_fields(capacity["utility_slug"])["fields"]
+    except Exception:  # noqa: BLE001 - advisory, exactly like the block below
+        fields = None
+    if fields and usage_rules.collects_monthly_usage(fields):
+        constraints = (usage_rules.monthly_usage_field(fields) or {}).get("constraints")
+        problems = usage_rules.validate(acct.get("monthly_usages") or [],
+                                        constraints, customer_type)
+        if problems:
+            raise _rep_validation_error(problems[0], "monthly_usages")
 
     # MARKET-PUBLISHED FIELD RULES, layered on top of the checks above.
     #
@@ -1487,10 +1587,84 @@ def submit_proof_docs(enrollment_id, utility_account_number, documents, user_id=
         _close_files(files)
 
 
-# The only value either market accepts in lmi_source_selection. Confirmed for
-# NY and VA alike, and `single_source_type` is true in both, so it is sent as a
-# one-element list.
+# The value NY and VA accept in lmi_source_selection. Kept as the FALLBACK for
+# when the market publishes nothing - not as the answer.
+#
+# MN: this stopped being a constant. Perch staging publishes, for MN,
+# required_source_types with BOTH self_attestation_qualifying_income and
+# self_attestation_assistance_programs, and single_source_type false. A
+# hardcoded one-element list is a 422 there.
+#
+# self_attestation_sources() below reads the market's own answer, exactly as
+# _sends_status() already does for `status`. For NY and VA it returns this same
+# single value, so their payloads do not change by a byte - which is asserted,
+# not assumed.
 SELF_ATTESTATION_SOURCE = "self_attestation_qualifying_income"
+
+
+def self_attestation_sources(state, options=None, chosen=None):
+    """The values to send in `lmi_source_selection` for this market.
+
+    The rule lives in services/perch/self_attestation_rules.py and is read
+    from GET /markets/self_attestation_options - never from a state name.
+    This function is the thin bridge between that pure rule and the markets
+    cache, plus the one fallback the rule cannot have an opinion about.
+
+    `chosen` is the rep's selection, where the market leaves the choice to
+    them. It was not a parameter before, and its absence was a real defect:
+    with required_source_types empty and single_source_type true - which is
+    what New Jersey and Maryland publish - the old code returned
+    `accepted[0]`, silently attesting under qualifying income because it
+    happened to be listed first. For NJ that also decided, invisibly, that
+    assistance programs were not required.
+
+    The four markets, unchanged in behaviour where they already worked:
+      NY  - no options published, so the documented single value, as always.
+      VA  - one source type, so no choice to make: that one value.
+      MN  - both required, single_source_type false: both sent.
+      NJ/MD - the rep's choice, or nothing at all until they make one.
+    """
+    try:
+        opts = options if options is not None else \
+            markets.self_attestation_options(state)
+    except Exception:  # noqa: BLE001 - markets is advisory here, as elsewhere
+        return [SELF_ATTESTATION_SOURCE]
+
+    resolved = sa_rules.resolve_sources(opts, chosen)
+    if resolved:
+        return resolved
+
+    # NOTHING RESOLVED. Two different situations, and they must not be
+    # conflated:
+    #
+    #   * the market requires the rep to CHOOSE and no choice was made - NJ
+    #     and MD. Returning the documented default here would attest under a
+    #     route the rep did not pick, which for NJ also decides whether
+    #     assistance programs are required. The empty list travels, and the
+    #     caller refuses the submission.
+    #
+    #   * the market published nothing usable at all. That is the New York
+    #     case, where /markets/self_attestation_options has no entry, and the
+    #     documented single value is what UBS has always sent.
+    if sa_rules.requires_source_choice(opts):
+        return []
+    return [SELF_ATTESTATION_SOURCE]
+
+
+def self_attestation_programs(state, options=None):
+    """The assistance programs this market publishes, as [{value, label}].
+
+    For the picker, and for validating what comes back from it. Empty for
+    every market that publishes none - and for `none` and
+    `derived_from_proof_doc` that empty list is the market's actual answer,
+    not an absence of one.
+    """
+    try:
+        opts = options if options is not None else \
+            markets.self_attestation_options(state)
+    except Exception:  # noqa: BLE001
+        return []
+    return sa_rules.published_programs(opts)
 # The enum of values Perch defines for `status` WHEN a market uses the field at
 # all. This is not the decision of whether to send it - see below.
 SELF_ATTESTATION_STATUSES = ("accepted", "rejected")
@@ -1519,7 +1693,9 @@ def _enrolled_county(enrollment_id):
 
 
 def submit_self_attestation(enrollment_id, utility_account_number, occupancy,
-                            county, status=None, user_id=None):
+                            county, status=None, user_id=None,
+                            lmi_source_selection=None, lmi_programs=None,
+                            options=None):
     """POST /lmi/self_attestation.
 
     Sends only the documented fields. The returned presigned URL is handed back
@@ -1554,11 +1730,49 @@ def submit_self_attestation(enrollment_id, utility_account_number, occupancy,
     stored_county, enrolled_with_county = _enrolled_county(enrollment_id)
     send_county = not enrolled_with_county
 
+    # MN: the sources are the MARKET's answer, not a constant. The caller
+    # passes what self_attestation_sources() returned for this enrollment's
+    # state; when it passes nothing the documented single value is used, which
+    # is what NY and VA resolve to anyway.
+    sources = [s for s in (lmi_source_selection or []) if s] \
+        or [SELF_ATTESTATION_SOURCE]
     entry = {
         "utility_account_number": str(utility_account_number),
         "occupancy": int(occupancy),
-        "lmi_source_selection": [SELF_ATTESTATION_SOURCE],
+        "lmi_source_selection": list(sources),
     }
+
+    # ── lmi_programs ──────────────────────────────────────────────────────
+    #
+    # ABSENT UNLESS THE MARKET SAYS OTHERWISE, and that is the whole rule.
+    # Perch publishes one value, `lmi_programs`, which says what applies:
+    #
+    #   none                        MD - never send, on either route
+    #   optional                    VA - permitted; UBS does not offer it, so
+    #                                    nothing is sent and VA is unchanged
+    #   derived_from_proof_doc      MN - Perch derives it from the proof
+    #                                    document, so sending one would assert
+    #                                    something UBS never established
+    #   required_with_..._programs  NJ - REQUIRED on the assistance route and
+    #                                    FORBIDDEN on the income route
+    #
+    # Only the last one ever puts the key in this payload, and only when the
+    # rep attested under assistance programs. Nothing here names a market.
+    #
+    # Validated BEFORE the call, not after a 422: `options` is this
+    # enrollment's own self-attestation options, so a program the market does
+    # not publish, a program sent on a route that forbids it, and a missing
+    # program where one is required are all caught here with a message written
+    # for a rep. When options cannot be fetched the check is skipped and Perch
+    # remains the authority - the same advisory-if-unavailable rule the
+    # account-field patterns follow.
+    programs = [p for p in (lmi_programs or []) if p]
+    if options is not None:
+        problems = sa_rules.validate(options, sources, programs)
+        if problems:
+            raise PerchValidationError(problems[0])
+    if programs:
+        entry["lmi_programs"] = list(programs)
     if send_county:
         entry["county"] = county
     elif stored_county and county and \
@@ -1600,6 +1814,11 @@ def submit_self_attestation(enrollment_id, utility_account_number, occupancy,
         "status": entry.get("status"),
         "status_sent": "status" in entry,
         "lmi_source_selection": entry["lmi_source_selection"],
+        # Mirrors the payload the same way `status` does: the ledger records
+        # that no programs were sent rather than leaving it ambiguous, which
+        # is what an audit of "why was this household qualified" needs.
+        "lmi_programs": entry.get("lmi_programs"),
+        "lmi_programs_sent": "lmi_programs" in entry,
     }
     try:
         result, refreshed, duration_ms = _call_with_refresh(

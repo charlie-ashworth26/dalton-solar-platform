@@ -9,6 +9,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _code_only
 import _ubs_test_db  # noqa: F401  - throwaway database; see test/_ubs_test_db.py
 os.environ.setdefault("PERCH_API_MODE", "mock")
 
@@ -348,9 +349,25 @@ def main():
           and JS.count("function openAgreementDoc(") == 1)
 
     section("UX — no Minnesota / Xcel content leaked from the reference")
+    # RE-PINNED: this read the raw files, which was right while Minnesota was
+    # only sample content in a reference document and wrong once Minnesota
+    # became a market UBS serves. The leak it guards against has not changed -
+    # no utility, county, city or sample value from any market may be written
+    # into the UI - but the Minnesota support is market-driven precisely so
+    # that it isn't, and the comments that say so were failing the check that
+    # exists to protect the thing they describe.
+    #
+    # So the terms are unchanged and the SHAPE is now executable code only:
+    # whole-line comments are dropped and everything else is searched,
+    # including every string literal. A trailing comment is deliberately NOT
+    # stripped, so the error of this stripper is toward failing, never
+    # passing. Moving any of these terms into code - a label, a slug, a
+    # branch, a fixture - still fails here.
+    ui_code = (_code_only.code_only(HTML) + _code_only.code_only(JS)
+               + _code_only.code_only(CSS)).lower()
     for term in ["Xcel", "Minnesota", "Ramsey County", "Saint Paul", "MN 55",
                  "Utility Consolidated Billing", "solar garden"]:
-        check(f"no '{term}' in the UI", term.lower() not in (HTML + JS + CSS).lower())
+        check(f"no '{term}' in the UI", term.lower() not in ui_code)
 
     # ═══════════════════════════════════════════════════════
     section("WIZARD LIFECYCLE — RUNTIME execution, not substring assertions")

@@ -438,12 +438,28 @@
                      (Dominion does; no NY utility in this funnel does), so it
                      is hidden for every existing NY enrollment. -->
                 <div class="fd full" id="meter-number-field" style="display:none;"><label class="lbl" for="c-meter">Meter number</label><input type="text" id="c-meter" class="mono-field" inputmode="numeric" oninput="checkBillReady()"><span class="fld-h" id="meter-rule-help"></span></div>
+                <!-- MONTHLY USAGE: utility-specific, same pattern as the two
+                     fields above. Shown ONLY when the market rules Perch
+                     publishes for the selected utility list a monthly_usages
+                     field, so it is absent for every existing NY enrollment.
+                     The rows, the months they offer and the sentence under
+                     them are all rendered from the published constraints
+                     (renderMonthlyUsage); no window, cutoff or annual floor
+                     is written into this markup. -->
+                <div class="fd full" id="monthly-usage-field" style="display:none;">
+                  <label class="lbl" id="monthly-usage-label">Monthly usage</label>
+                  <span class="fld-h" id="monthly-usage-intro"></span>
+                  <div id="monthly-usage-rows" class="mu-rows"></div>
+                  <span class="fld-h" id="monthly-usage-help"></span>
+                </div>
               </div>
               <div class="address">
                 <div class="fd street"><label class="lbl" for="a-street">Street address</label><input type="text" id="a-street" autocomplete="address-line1" oninput="syncBillingFromService(); checkBillReady()"></div>
                 <div class="fd unit" id="a-unit-wrap"><label class="lbl" for="a-unit">Unit / Apt <em>optional</em></label><input type="text" id="a-unit" oninput="syncBillingFromService()"></div>
                 <div class="fd city"><label class="lbl" for="a-city">City</label><input type="text" id="a-city" autocomplete="address-level2" oninput="syncBillingFromService(); checkBillReady()"></div>
-                <div class="fd state"><label class="lbl" for="a-state">State</label><select id="a-state" onchange="syncBillingFromService(); checkBillReady()"><option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option><option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option><option value="CT">CT</option><option value="DE">DE</option><option value="DC">DC</option><option value="FL">FL</option><option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option><option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option><option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option><option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option><option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option><option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option><option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option><option value="NM">NM</option><option value="NY" selected>NY</option><option value="NC">NC</option><option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option><option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option><option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option><option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option><option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option><option value="WI">WI</option><option value="WY">WY</option></select></div>
+<!-- Neither state select preselects: the blank option means "not known
+                     yet". See enrollmentServiceState() in app.js for why. -->
+                <div class="fd state"><label class="lbl" for="a-state">State</label><select id="a-state" onchange="syncBillingFromService(); checkBillReady()"><option value="">—</option><option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option><option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option><option value="CT">CT</option><option value="DE">DE</option><option value="DC">DC</option><option value="FL">FL</option><option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option><option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option><option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option><option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option><option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option><option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option><option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option><option value="NM">NM</option><option value="NY">NY</option><option value="NC">NC</option><option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option><option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option><option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option><option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option><option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option><option value="WI">WI</option><option value="WY">WY</option></select></div>
                 <div class="fd zip"><label class="lbl" for="a-zip">ZIP</label><input type="text" id="a-zip" class="mono-field" inputmode="numeric" maxlength="5" oninput="syncBillingFromService(); checkBillReady()"></div>
               </div>
               <label class="same"><input type="checkbox" id="billing-same" checked onchange="toggleBillingAddress()"> Billing address is the same as the service address</label>
@@ -452,7 +468,7 @@
                   <div class="fd street"><label class="lbl" for="b-street">Billing street address</label><input type="text" id="b-street"></div>
                   <div class="fd unit"><label class="lbl" for="b-unit">Unit / Apt <em>optional</em></label><input type="text" id="b-unit"></div>
                   <div class="fd city"><label class="lbl" for="b-city">City</label><input type="text" id="b-city"></div>
-                  <div class="fd state"><label class="lbl" for="b-state">State</label><select id="b-state"><option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option><option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option><option value="CT">CT</option><option value="DE">DE</option><option value="DC">DC</option><option value="FL">FL</option><option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option><option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option><option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option><option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option><option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option><option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option><option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option><option value="NM">NM</option><option value="NY" selected>NY</option><option value="NC">NC</option><option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option><option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option><option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option><option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option><option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option><option value="WI">WI</option><option value="WY">WY</option></select></div>
+                  <div class="fd state"><label class="lbl" for="b-state">State</label><select id="b-state"><option value="">—</option><option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option><option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option><option value="CT">CT</option><option value="DE">DE</option><option value="DC">DC</option><option value="FL">FL</option><option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option><option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option><option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option><option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option><option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option><option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option><option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option><option value="NM">NM</option><option value="NY">NY</option><option value="NC">NC</option><option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option><option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option><option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option><option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option><option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option><option value="WI">WI</option><option value="WY">WY</option></select></div>
                   <div class="fd zip"><label class="lbl" for="b-zip">ZIP</label><input type="text" id="b-zip" class="mono-field" inputmode="numeric" maxlength="5"></div>
                 </div>
               </div>
@@ -490,6 +506,31 @@
               <div id="sa-panel" style="display:none;">
                 <div id="sa-form">
                   <p class="lead">Perch requires an income self-attestation for this enrollment. Enter the household details below; Perch will generate the official form for the customer to review and sign.</p>
+                  <!-- THE QUALIFICATION ROUTE. Rendered only when the market
+                       publishes more than one source type AND accepts exactly
+                       one - which is New Jersey and Maryland. Nothing is
+                       preselected: a route chosen by default is a route the
+                       rep did not pick, and for NJ it also decides whether an
+                       assistance program is required. Both this block and the
+                       program picker below are built entirely from the
+                       market response by renderQualificationRoutes(). -->
+                  <div id="sa-route-wrap" style="display:none;">
+                    <label class="lbl" id="sa-route-label">How does this household qualify?</label>
+                    <div id="sa-routes" class="sa-choices"></div>
+                  </div>
+                  <div id="sa-programs-wrap" style="display:none;">
+                    <label class="lbl" for="sa-programs" id="sa-programs-label">Assistance programs</label>
+                    <div id="sa-programs" class="sa-programs"></div>
+                    <p class="helper" id="sa-programs-help"></p>
+                  </div>
+                  <!-- The confirmation shown when the market accepts the
+                       assistance-programs route but publishes NO programs to
+                       choose from (lmi_programs: none, programs: []). Without
+                       it the rep picks that route and nothing happens, which
+                       reads as broken. Filled by
+                       renderQualificationPrograms() from the market response;
+                       no market is named here or there. -->
+                  <p class="alert alert-info" id="sa-programs-note" style="display:none;"></p>
                   <div class="row2">
                     <div class="field"><label for="sa-occupancy">People living in the home</label>
                       <select id="sa-occupancy" onchange="onSelfAttestationOccupancy()"></select></div>

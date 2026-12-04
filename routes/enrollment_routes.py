@@ -8,12 +8,36 @@ from db import query, query_one, execute, rows_to_list
 from auth import require_auth, require_role
 from helpers import (mask_account_number, looks_masked, next_enrollment_code,
                      json_or_none, to_json)
-from services import audit, status_machine, lmi_validation
+from services import audit, status_machine, lmi_validation, zip_state
 from services.authz import visible_enrollment
 from services.perch import workflow as perch_workflow, utilities
 from services.perch import adapter
 
 bp = Blueprint("enrollment_routes", __name__, url_prefix="/api/enrollments")
+
+
+def _parsed_monthly_usages(raw):
+    """historical_usage_json as a list of {month, year, usage_value}.
+
+    Anything unparseable reads as none. The column predates this use and has
+    never had a writer, but a hand-edited or legacy value must not break the
+    enrollment payload - an empty list is the same answer every account
+    without monthly usage gives.
+    """
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    out = [r for r in rows
+           if isinstance(r, dict)
+           and all(r.get(k) not in (None, "")
+                   for k in ("month", "year", "usage_value"))]
+    out.sort(key=lambda r: (int(r["year"]), int(r["month"])))
+    return out
 
 
 def _serialize_enrollment(row, requester_role):
@@ -40,6 +64,14 @@ def _serialize_enrollment(row, requester_role):
     utility_dict = dict(utility) if utility else None
     if utility_dict and requester_role not in ("admin", "qa_reviewer"):
         utility_dict["account_number"] = mask_account_number(utility_dict["account_number"])
+    if utility_dict:
+        # The stored monthly usage, handed back in the shape the wizard sends
+        # it, so reopening an enrollment restores the rows the rep typed. The
+        # raw column stays in the payload for any existing reader; this is the
+        # parsed view beside it, and it is [] for every account that has none,
+        # which is every NY account.
+        utility_dict["monthly_usages"] = _parsed_monthly_usages(
+            utility_dict.get("historical_usage_json"))
 
     return {
         "id": d["id"],
@@ -110,6 +142,22 @@ def _serialize_enrollment(row, requester_role):
         # and recorded 22401 as the service address, so restoring the
         # Availability step from the address would have shown the wrong ZIP.
         "service_zip": d.get("service_zip"),
+        # THE STATE THAT ZIP RESOLVED TO - the market this enrollment is in.
+        #
+        # Served because the Customer Information step needs it and must not
+        # re-derive it: the ZIP-to-state table is server-side (services/
+        # zip_state.py) and is the same table the market gate in
+        # market_routes.py uses, so a second copy in the browser could
+        # disagree with the gate about which market an enrollment belongs to.
+        #
+        # Derived from service_zip rather than from the service address, for
+        # the reason given just above: the two ZIPs can differ. The STATE is
+        # the stable part - 22408 and 22401 are both VA - and the state is all
+        # this answers. Nothing here fills in a rep's address.
+        #
+        # None until Availability has run, which the frontend reads as "not
+        # known yet" and leaves the field empty rather than guessing.
+        "service_state": zip_state.state_for_zip(d.get("service_zip")),
         # True once Perch has accepted /enroll. Persisted-state derived, so it
         # survives reload/resume/reopen - the frontend flag it replaces did not.
         "perch_committed": perch_workflow.perch_committed(row["id"]),
@@ -540,7 +588,25 @@ def update_enrollment(enrollment_id):
 
     # Utility account
     if "utility_account" in data:
-        u = data["utility_account"]
+        u = dict(data["utility_account"] or {})
+        # MONTHLY USAGE ARRIVES AS A LIST AND IS STORED AS ONE COLUMN.
+        #
+        # The markets that collect it (Xcel Energy Minnesota) publish a
+        # monthly_usages field with its own constraints; the rep enters a row
+        # per month and the set has to survive Save & Exit like every other
+        # answer on the screen. historical_usage_json has been on this table
+        # since the original schema with nothing reading or writing it, which
+        # is exactly the shape this needs - so Minnesota adds no migration.
+        #
+        # Rewritten into `u` here so it passes through the same
+        # supplied-versus-absent, mask and blank protections as every other
+        # account field below rather than around them. An absent key still
+        # means "not supplied": a progress save from a screen that has no
+        # usage section does not erase a stored set.
+        if "monthly_usages" in u:
+            rows = u.pop("monthly_usages")
+            u["historical_usage_json"] = (
+                json.dumps(rows) if isinstance(rows, list) and rows else None)
         current = query_one("SELECT * FROM enrollments WHERE id=?", (enrollment_id,))
         if current["utility_account_id"]:
             # WRITE ONLY WHAT THE CALLER SUPPLIED, exactly as the customer
@@ -551,7 +617,8 @@ def update_enrollment(enrollment_id):
             # from empty here too.
             ACCOUNT_FIELDS = ("utility_name", "account_number",
                               "secondary_account_identifier", "meter_number",
-                              "rate_class", "monthly_usage_kwh")
+                              "rate_class", "monthly_usage_kwh",
+                              "historical_usage_json")
             provided_acct = [k for k in ACCOUNT_FIELDS if k in u]
 
             # A DISPLAY MASK IS NOT DATA.
@@ -635,13 +702,14 @@ def update_enrollment(enrollment_id):
                 new_account = None
             if new_account:
                 cur = execute(
-                    """INSERT INTO utility_accounts (customer_id, service_address_id, utility_name, account_number, secondary_account_identifier, meter_number, rate_class, monthly_usage_kwh)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    """INSERT INTO utility_accounts (customer_id, service_address_id, utility_name, account_number, secondary_account_identifier, meter_number, rate_class, monthly_usage_kwh, historical_usage_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (current["customer_id"], current["service_address_id"],
                      u.get("utility_name"), new_account,
                      u.get("secondary_account_identifier"),
                      None if looks_masked(u.get("meter_number")) else u.get("meter_number"),
-                     u.get("rate_class"), u.get("monthly_usage_kwh")),
+                     u.get("rate_class"), u.get("monthly_usage_kwh"),
+                     u.get("historical_usage_json")),
                 )
                 execute("UPDATE enrollments SET utility_account_id=? WHERE id=?",
                         (cur.lastrowid, enrollment_id))

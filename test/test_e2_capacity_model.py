@@ -2131,9 +2131,24 @@ def test_authoritative_county():
               "shape == cap_module.SHAPE_V2_ENTRIES" in sa_src)
 
     print("\n-- L10. the UI cannot offer a second county either --")
+    # REWRITTEN 2026-11-24: same facts, new location. The county control moved
+    # into renderSelfAttestationCounty(), which now sets its options, value,
+    # disabled flag AND help line on every render - the bound branch used to be
+    # the only one that touched them, so a later enrollment inherited a
+    # disabled selector and another state's help text. These checks were pinned
+    # to the old local name `ctySel`; they are pinned to the owning function
+    # instead, because that is what has to keep doing it. The behavioural
+    # version - rendered, read back, and swept across every market ordering -
+    # is test/sa_county_state_harness.js.
+    _i = JS.find("function renderSelfAttestationCounty")
+    _j = JS.find("function renderSelfAttestation(){")
+    county_fn = JS[_i:_j] if _i != -1 and _j > _i else ""
+    check("one function owns the county control", bool(county_fn))
     check("the locked county renders as the only option",
-          "ref.county_locked && ref.county" in JS
-          and "ctySel.disabled = true" in JS)
+          "ref.county_locked && ref.county" in county_fn
+          and "sel.disabled = true" in county_fn)
+    check("  ...while an UNBOUND one is never left disabled",
+          "sel.disabled = false" in county_fn)
     check("  ...and the income limits are fetched for THAT county",
           "ref0.county_locked && ref0.county" in JS)
     check("  ...with the reason shown to the rep",

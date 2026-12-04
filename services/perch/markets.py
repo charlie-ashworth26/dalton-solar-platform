@@ -241,7 +241,13 @@ def utility_account_fields(utility_slug):
     """Required account fields and their validation patterns for one utility.
 
     Returns {"utility_name", "fields": [...], "source"}. Each field carries
-    `field_type`, `field_name`, `help_text` and `patterns`.
+    `field_type`, `field_name`, `help_text`, `patterns` and `constraints`.
+
+    `constraints` arrived with the Minnesota spec and passes through untouched,
+    like everything else here: `{}` for a field that only has a format rule,
+    and for `monthly_usages` the months to send plus the per-customer-type
+    annual usage limits. usage_rules.py reads it; this layer does not
+    interpret it.
     """
     slug = (utility_slug or "").strip()
     if not slug:
@@ -250,6 +256,25 @@ def utility_account_fields(utility_slug):
                    lambda: _client().get_market_utility_account_fields(slug))
     return {"utility_name": body.get("utility_name", slug),
             "fields": list(body.get("fields") or []),
+            "source": "perch"}
+
+
+def proof_doc_source_types(utility_slug):
+    """The proof document source types a utility accepts.
+
+    Returns {"utility_name", "source_types": [{value, label}], "source"}.
+
+    Market data, so it goes through the same cache as everything else here. A
+    utility with none returns an empty list, which is a real answer and not an
+    error - the caller decides what an empty list means for its screen.
+    """
+    slug = (utility_slug or "").strip()
+    if not slug:
+        raise PerchValidationError("A utility slug is required.")
+    body = _cached(("proof_doc_source_types", slug),
+                   lambda: _client().get_market_proof_doc_source_types(slug))
+    return {"utility_name": body.get("utility_name", slug),
+            "source_types": list(body.get("source_types") or []),
             "source": "perch"}
 
 

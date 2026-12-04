@@ -60,6 +60,54 @@ NEXT_STEP_PATH_MAP = {
 _NEXT_STEP_SUFFIXES = sorted(NEXT_STEP_PATH_MAP, key=len, reverse=True)
 
 
+UTILITY_FIELD_NAME = "utility_name"
+
+#: The market the pre-ZIP utility dropdown offers when nobody widens it.
+#:
+#: perch_utilities became multi-market in migration 017 (Xcel Energy MN), so
+#: an unscoped dropdown would offer a Minnesota utility to every New York rep.
+#: This module may NOT ask which markets are enabled - that is a markets-layer
+#: question and this file is deliberately pinned out of that layer - so it
+#: defaults to the market this table held before 017, and the routes layer
+#: widens it through fill_utility_options() below. Exactly the arrangement the
+#: County field already uses: workflow owns the field, routes owns the answer.
+#:
+#: The default is the fail-safe one too. enabled_markets() itself falls back
+#: to NY, so a host that never calls the filler - or whose market lookup fails
+#: outright - shows precisely the seven utilities it showed before Minnesota
+#: existed.
+DEFAULT_UTILITY_STATE = "NY"
+
+
+def _default_utility_options():
+    return utilities.select_options(state=DEFAULT_UTILITY_STATE)
+
+
+def fill_utility_options(descriptor, options):
+    """Widen the Availability step's Utility dropdown to the enabled markets.
+
+    Called by the routes layer, which is the only layer allowed to reach
+    markets. A no-op for a step that has no Utility field, and for an empty
+    list - a failed market lookup leaves the New York default standing rather
+    than emptying the dropdown.
+
+    A project-locked field keeps its single locked option: the rep is being
+    shown the choice the Dalton project already made, and widening the list
+    behind a readonly control would only make it look editable.
+    """
+    step = (descriptor or {}).get("step") or {}
+    for field in step.get("fields") or []:
+        if field.get("name") != UTILITY_FIELD_NAME or not options:
+            continue
+        if field.get("readonly"):
+            field["options"] = [o for o in options
+                                if o.get("value") == field.get("value")] \
+                or field.get("options") or []
+        else:
+            field["options"] = list(options)
+    return descriptor
+
+
 def resolve_next_step_key(next_step):
     """Maps a Perch next_step - v1 full URL or v2 bare path - to a step key.
 
@@ -224,9 +272,12 @@ def _step_service_area(enrollment, last_check):
                 "help": "Utility is fixed by the selected Dalton project." if enrollment.get("project_id") and enrollment.get("utility_name") else None,
                 # Values are Perch SLUGS. The renderer never sees display names
                 # as values, so a display-name/slug mismatch is impossible.
-                "options": ([o for o in utilities.select_options() if o["value"] == enrollment.get("utility_name")]
+                # DEFAULT_UTILITY_STATE only; the routes layer widens this to
+                # the enabled markets through fill_utility_options(), for the
+                # reason recorded there.
+                "options": ([o for o in _default_utility_options() if o["value"] == enrollment.get("utility_name")]
                             if enrollment.get("project_id") and enrollment.get("utility_name")
-                            else utilities.select_options()),
+                            else _default_utility_options()),
                 "validation": {"message": "Select the customer's utility."},
             },
         ],

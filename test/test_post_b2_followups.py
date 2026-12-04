@@ -398,9 +398,18 @@ def main():
         # schema: migration 003 recorded Central Hudson as 10 digits from the
         # OpenAPI spec, Perch's training guide says 11, and a rep could not
         # enroll a real account at all. One UPDATE to one column of one row.
-        check("migration count is 16 (016_central_hudson_account_length added)",
+        # 017_xcel_energy_mn_utility opens Minnesota in staging: one new
+        # perch_utilities row (Xcel Energy Minnesota) and the `state` column
+        # that table never had, because it held New York rows only and a
+        # second market made "which market is this utility in?" a question
+        # the schema could not answer. Additive - one nullable column,
+        # backfilled to NY, and one guarded INSERT.
+        # 018 relabels that row "Xcel Energy": 017 seeded the state into a
+        # rep-facing label, which is the one thing display_name_for_slug()
+        # exists to strip. Data-only, one column of one row.
+        check("migration count is 20 (019 NJ/MD utilities, 020 attestation route)",
               query_one(
-                  "SELECT COUNT(*) n FROM schema_migrations")["n"] == 16)
+                  "SELECT COUNT(*) n FROM schema_migrations")["n"] == 20)
 
     # ═══════════════════════════════════════════════════════
     section("2d. REAL STAGING RESPONSES — savings pinned to the right field")

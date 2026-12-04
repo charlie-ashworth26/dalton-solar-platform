@@ -137,13 +137,37 @@ def label_for_options(options):
     return options
 
 
-def select_options():
+def select_options(state=None, states=None):
     """Options for the workflow renderer's utility dropdown. Value is always the
-    slug so the frontend never has to know about translation."""
-    return [
-        {"value": u["slug"], "label": u["display_name"]}
-        for u in all_utilities()
-    ]
+    slug so the frontend never has to know about translation.
+
+    `state` narrows to one market; `states` to a set of them. Both exist
+    because this table used to hold New York rows ONLY - market_routes.py
+    still calls it "New York's reference table" and uses it as the offline
+    fallback - and adding Xcel Energy Minnesota put a Minnesota utility in a
+    New York rep's dropdown.
+
+    Unfiltered it returns every row, which is right for a caller that has
+    already decided the scope and wrong for one that has not. The two callers
+    differ: the NY fallback asks for NY, and the pre-ZIP dropdown asks for the
+    markets this environment has ENABLED, so a utility only appears where its
+    market is switched on.
+
+    A row with no state counts as NY - what every row was before migration 017
+    added the column, which that migration backfills, so this matters only to
+    a database that somehow missed it.
+    """
+    wanted = {(state or "").strip().upper()} if state else set()
+    if states:
+        wanted |= {str(s).strip().upper() for s in states if s}
+    out = []
+    for u in all_utilities():
+        row_state = ((u["state"] if "state" in u.keys() else None) or "NY").upper()
+        if wanted and row_state not in wanted:
+            continue
+        out.append({"value": u["slug"], "label": u["display_name"],
+                    "state": row_state})
+    return out
 
 
 # ─────────────── Account number formats ───────────────

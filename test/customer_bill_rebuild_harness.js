@@ -114,8 +114,17 @@ for(const h of ['handleBillUpload','checkBillReady','syncBillingFromService',
                 'toggleBillingAddress','togglePasswordVisibility','submitBill','backFromCustomer',
                 'dzDragOver','dzDragLeave','dzDrop'])
   check(`handler ${h} still wired`, block.includes(h+'('));
+// BOTH DROPDOWNS SURVIVED THE REBUILD, AND NEITHER PRESELECTS. This counted
+// `<option value="NY" selected>` twice, which was how it knew both selects
+// were there - and that marker is gone, because a preselected NY silently
+// relabelled VA and MN enrollments. The blank option each select now carries
+// is the equivalent marker, and the absence of any preselection is the
+// stronger half of the check.
 check('state dropdowns populated (both)',
-  (block.match(/<option value="NY" selected>NY<\/option>/g)||[]).length===2);
+  (block.match(/<select id="[ab]-state"/g)||[]).length===2
+  && (block.match(/<option value="">/g)||[]).length===2);
+check('  ...and neither preselects a state',
+  !/value="[A-Z]{2}" selected/.test(block));
 check('  ...and still drive billing sync', /id="a-state" onchange="syncBillingFromService\(\); checkBillReady\(\)"/.test(block));
 check('ONE Continue button', (block.match(/id="btn-bill-next"/g)||[]).length===1);
 check('  ...still disabled until valid', /id="btn-bill-next"[^>]*disabled/.test(block));

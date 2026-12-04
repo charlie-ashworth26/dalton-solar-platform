@@ -266,6 +266,22 @@ def build_enrollment_multipart(enrollment: dict):
         for m, meter in enumerate(account.get("meter_numbers") or []):
             form[f"{base}[meter_numbers][{m}]"] = str(meter)
 
+        # MONTHLY USAGE (Xcel Energy MN). Indexed at both levels, like every
+        # other repeated field here:
+        #   utility_accounts[n][monthly_usages][m][month|year|usage_value]
+        #
+        # Sent ONLY when the caller supplies it. The spec rejects monthly_usages
+        # with a 422 for a utility that does not collect it, so an empty or
+        # absent list must produce no keys at all - which is why this loop has
+        # no else branch and writes nothing for NY or VA.
+        for m, usage in enumerate(account.get("monthly_usages") or []):
+            for part in ("month", "year", "usage_value"):
+                value = usage.get(part)
+                if value in (None, ""):
+                    raise ValueError(
+                        f"monthly_usages[{m}] is missing {part}")
+                form[f"{base}[monthly_usages][{m}][{part}]"] = str(value)
+
         # Bills are PDF ONLY per the spec. The caller supplies file paths;
         # the tuple is (filename, fileobj, content_type) for requests.
         for m, bill_path in enumerate(account.get("utility_bills") or []):
@@ -1216,6 +1232,7 @@ PATH_MARKETS_CAPACITY = "/capacity"   # relative to the MARKETS base URL
 # county name.
 PATH_MARKETS_UTILITIES = "/utilities"
 PATH_MARKETS_UTILITY_ACCOUNT_FIELDS = "/utility_account_fields"
+PATH_MARKETS_PROOF_DOC_SOURCE_TYPES = "/proof_doc_source_types"
 PATH_MARKETS_COUNTIES = "/counties"
 PATH_MARKETS_COUNTY_INCOME_LIMITS = "/counties/income_limits"
 PATH_MARKETS_SELF_ATTESTATION_OPTIONS = "/self_attestation_options"
@@ -1346,7 +1363,25 @@ class PerchClient(ABC):
 
     def get_market_utility_account_fields(self, utility_slug: str) -> dict:
         """GET /markets/utility_account_fields?utility= ->
-        {"utility_name", "fields": [{field_type, field_name, help_text, patterns}]}"""
+        {"utility_name", "fields": [{field_type, field_name, help_text,
+         patterns, constraints}]}
+
+        `constraints` is `{}` for a field that only has a format rule. For
+        `monthly_usages` it carries the months to send
+        (recent_window_months, max_months_back, current_month_cutoff_day) and
+        `customer_types`, the annual usage limits per customer type. See
+        services/perch/usage_rules.py, which reads it.
+        """
+        raise PerchNotImplementedError("Not implemented by this client.")
+
+    def get_market_proof_doc_source_types(self, utility_slug: str) -> dict:
+        """GET /markets/proof_doc_source_types?utility= ->
+        {"utility_name", "source_types": [{value, label}]}
+
+        The `value`s accepted as `source_type` in POST /lmi/proof_docs. Scoped
+        by UTILITY, not by state, and a utility with none returns an empty
+        list rather than a 404.
+        """
         raise PerchNotImplementedError("Not implemented by this client.")
 
     def get_market_counties(self, state: str) -> dict:
@@ -1544,6 +1579,23 @@ class PerchHTTPClient(PerchClient):
         return self._get_market(PATH_MARKETS_UTILITY_ACCOUNT_FIELDS,
                                 {"utility": utility_slug})
 
+    def get_market_proof_doc_source_types(self, utility_slug: str) -> dict:
+        """GET /markets/proof_doc_source_types?utility= - the proof document
+        source types this utility accepts.
+
+        Send the `value` of the matching entry as `source_type` in
+        POST /lmi/proof_docs; any other value is rejected with 422. Scoped by
+        UTILITY rather than state, so two utilities in one market can accept
+        different documents.
+
+        These replace the hardcoded New York list for any market that
+        publishes them. Xcel MN's set includes Medicare D SNP, MinnesotaCare
+        and MFIP, which exist in no other market - assuming NY's list would
+        have rejected a Minnesota customer's real document.
+        """
+        return self._get_market(PATH_MARKETS_PROOF_DOC_SOURCE_TYPES,
+                                {"utility": utility_slug})
+
     def get_market_counties(self, state: str) -> dict:
         """GET /markets/counties?state= - county names for a state, verbatim.
 
@@ -1651,21 +1703,38 @@ class PerchHTTPClient(PerchClient):
         payload = {"zip_code": zip_code, "utility_name": utility_slug}
         resp = self._post(url, payload, enrollment_token=enrollment_token)
 
+        # D-3: EVERY NON-2xx CARRIES THE RESPONSE, as /enroll has since E3.
+        #
+        # These raises used to discard the response object, which cost twice
+        # over. The body never reached perch_api_calls, so a ZIP Perch rejected
+        # was recorded as `response_json: null` and the reason was unknowable
+        # after the fact. And rep_errors reads Perch's structured per-field
+        # errors off `body_json` (_structured_errors), so with nothing attached
+        # the whole translation chain was dead for capacity: a documented
+        # {"field":"zip_code","code":"not_in_service_area"} could not become
+        # "this ZIP is outside the service area", and the rep got the generic
+        # sentence instead of the actual eligibility reason.
+        #
+        # Diagnostic only. No status mapping, no message and no control flow
+        # changes here - a ZIP that worked before still takes the same branch.
         if resp.status_code == 403:
-            raise PerchTokenExpiredError(
-                "Perch returned 403 - the enrollment token is expired or invalid.")
+            raise attach_response_diagnostics(PerchTokenExpiredError(
+                "Perch returned 403 - the enrollment token is expired or invalid."), resp)
         if resp.status_code == 503:
             # Documented business outcome, not a transport failure:
             # "Returns 503 Service Unavailable when no open solar project capacity
             #  exists for the given utility and ZIP."
-            raise PerchNoCapacityError(
-                f"No open solar project capacity for {utility_slug} in ZIP {zip_code}.")
+            raise attach_response_diagnostics(PerchNoCapacityError(
+                f"No open solar project capacity for {utility_slug} in ZIP {zip_code}."), resp)
         if resp.status_code == 422:
-            raise PerchValidationError(f"Invalid zip_code or utility_name: {_msg(resp)}")
+            raise attach_response_diagnostics(PerchValidationError(
+                f"Invalid zip_code or utility_name: {_msg(resp)}"), resp)
         if resp.status_code >= 500:
-            raise PerchUnavailableError(f"Perch {PATH_CAPACITY} returned {resp.status_code}.")
+            raise attach_response_diagnostics(PerchUnavailableError(
+                f"Perch {PATH_CAPACITY} returned {resp.status_code}."), resp)
         if resp.status_code >= 400:
-            raise PerchValidationError(f"Perch rejected the capacity request: {_msg(resp)}")
+            raise attach_response_diagnostics(PerchValidationError(
+                f"Perch rejected the capacity request: {_msg(resp)}"), resp)
         # Staging returns next_step_url where the YAML documents next_step.
         # Normalize here, at the same layer as _parse_token_response, so nothing
         # downstream needs to know which spelling arrived.

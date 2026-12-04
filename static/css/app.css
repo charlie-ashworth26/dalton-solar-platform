@@ -1776,6 +1776,10 @@ img,svg,table{max-width:100%;}
 
 /* PROGRAM — the visual anchor. Substantial side-by-side panels. */
 .prog-wrap{margin-top:0;}
+/* The county question, when Perch's capacity restrictions make it decide
+   which programs below exist. Reuses .field for the control itself. */
+.prog-county{margin-bottom:var(--s5);}
+.prog-county select{width:100%;}
 .prog-head{font-size:var(--t-body);font-family:var(--font-sans);letter-spacing:0;
   text-transform:none;color:var(--ink-muted);margin-bottom:var(--s4);}
 .prog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:var(--s4);}
@@ -2017,6 +2021,17 @@ img,svg,table{max-width:100%;}
 .fd.full{grid-column:1/-1;}
 .lbl{font-size:var(--t-sm);font-weight:var(--w-bold);color:var(--ink-muted);}
 .lbl em{font-style:normal;font-weight:var(--w-regular);color:var(--ink-faint);}
+/* MONTHLY USAGE ROWS. One row per month the market offers, and how many that
+   is comes from the market - so this is a responsive grid rather than a fixed
+   set of columns, and it collapses to a single column on a phone along with
+   the rest of the step. The month label takes the same treatment as every
+   other field label on the screen, and the "recent" hint reuses the em rule
+   below it, so marking a month as one that must be included needs no colour
+   of its own. */
+.mu-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--s3);}
+.mu-row{display:flex;flex-direction:column;gap:var(--s2);min-width:0;}
+.mu-month{font-size:var(--t-sm);font-weight:var(--w-bold);color:var(--ink-muted);}
+.mu-month em{font-style:normal;font-weight:var(--w-regular);color:var(--ink-faint);}
 .wb input[type=text],.wb input[type=email],.wb input[type=password],
 .wb input[type=tel],.wb select{height:48px;border-radius:var(--radius-sm);padding:0 var(--s3);font-size:var(--t-h3);}
 .wb .fld-h{font-size:var(--t-sm);color:var(--ink-faint);}
@@ -2199,6 +2214,20 @@ img,svg,table{max-width:100%;}
   transition:border-color var(--dur-quick) var(--ease),background var(--dur-quick) var(--ease);}
 .sa-opt:hover{border-color:var(--ink-faint);}
 .sa-opt.selected{border-color:var(--brand);background:var(--brand-tint);}
+/* THE ASSISTANCE-PROGRAM PICKER. A market that requires a program publishes
+   its own list - thirteen for New Jersey - so the count is not known here:
+   a responsive grid rather than a fixed column set, collapsing to one column
+   on a phone with the rest of the step. Each row is a real <label> wrapping
+   its checkbox, so the whole row is the hit target and the box keeps its
+   native keyboard behaviour. */
+.sa-programs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));
+             gap:var(--s2);margin-bottom:var(--s2);}
+.sa-prog{display:flex;align-items:center;gap:var(--s2);min-width:0;
+         padding:var(--s2) var(--s3);border:1px solid var(--rule);
+         border-radius:var(--r2);cursor:pointer;font-size:var(--t-body);}
+.sa-prog:hover{border-color:var(--ink-faint);}
+.sa-prog input{flex:0 0 auto;margin:0;}
+.sa-prog span{min-width:0;overflow-wrap:anywhere;}
 .sa-opt:focus-visible{outline:none;box-shadow:var(--focus-ring);}
 @media (max-width:899px){ .sa-amt{font-size:var(--t-h1);} }
 

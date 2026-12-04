@@ -668,8 +668,16 @@ function patches() {
   LEAK_FIELDS.forEach(function(id){
     check(`${id} is blank for the next enrollment`, el(id).value === '');
   });
-  check('the address state is back to the markup default',
-        el('a-state').value === 'NY');
+  // THE STATE IS BLANK FOR THE NEXT ENROLLMENT, not 'NY'.
+  //
+  // This asserted 'NY' as "back to the markup default", which was right while
+  // the markup had one. It no longer does: a preselected NY was
+  // indistinguishable from a rep's choice and relabelled VA and MN
+  // enrollments. A reset enrollment has no market until Availability resolves
+  // one, so blank is the correct carry-over - and it belongs in this list
+  // beside the other fields that must not leak into the next enrollment.
+  check('the address state does not leak into the next enrollment',
+        el('a-state').value === '');
   // BEHAVIOURAL, not introspective: the next enrollment must not inherit a
   // requirement from the last one's market.
   check('the previous market\'s account rules no longer apply',

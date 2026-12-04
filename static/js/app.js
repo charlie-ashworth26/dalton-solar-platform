@@ -312,9 +312,13 @@ let state = {
   rep:{name:'Charlie Mren'},
   project:{id:'',name:'',utility:''},
   customer:{first:'',last:'',email:'',phone:'',acct:'',meterNumber:'',password:''},
-  address:{street:'',unit:'',city:'',state:'NY',zip:''},
+  // state:'' - NOT 'NY'. An unstarted enrollment has no market yet, and
+  // seeding one here is how a Virginia or Minnesota enrollment used to end up
+  // labelled New York without anyone choosing it. The state Availability
+  // resolves is applied by enrollmentServiceState().
+  address:{street:'',unit:'',city:'',state:'',zip:''},
   bill:{fileName:'',documentId:null},
-  billing:{sameAsService:true,street:'',unit:'',city:'',state:'NY',zip:''},
+  billing:{sameAsService:true,street:'',unit:'',city:'',state:'',zip:''},
   lmi:{mode:'doc',docType:'',fileName:'',documentId:null,nameOnDocument:'',relationship:'self',documentFormat:''}
 };
 let currentCustomerId = null;
@@ -1191,10 +1195,22 @@ function clearCustomerBillForm(){
     const el = document.getElementById(id);
     if(el) el.value = '';
   });
-  // Selects and checkboxes go back to their markup defaults, not to blank.
+  // SELECTS GO BACK TO THE ENROLLMENT'S OWN STATE, not to a literal.
+  //
+  // This put both selects to 'NY' on every open. For a Virginia or Minnesota
+  // enrollment that was a wrong answer written into the form before
+  // hydrateStep(2) had a chance to supply the right one - and if hydration
+  // never ran for that step, 'NY' was what the capture handler later read
+  // back out and saved.
+  //
+  // enrollmentServiceState() returns '' when the state is genuinely not known
+  // yet, which is the correct reset for a brand-new enrollment: blank, with
+  // Continue refusing it, rather than a guess the rep will not think to
+  // check.
+  const resetState = enrollmentServiceState();
   ['a-state','b-state'].forEach(function(id){
     const el = document.getElementById(id);
-    if(el) el.value = 'NY';
+    if(el) el.value = resetState;
   });
   const same = document.getElementById('billing-same');
   if(same) same.checked = true;
@@ -1209,12 +1225,24 @@ function clearCustomerBillForm(){
 function resetWizardState(){
   state.customer = {first:'',last:'',email:'',phone:'',acct:'',podId:'',
                     meterNumber:'',password:''};
-  state.address = {street:'',unit:'',city:'',state:'NY',zip:''};
+  // state:'' - NOT 'NY'. A reset enrollment has no market until Availability
+  // resolves one; see the same note on the initial `state` object.
+  state.address = {street:'',unit:'',city:'',state:'',zip:''};
   state.bill = {fileName:'',documentId:null};
-  state.billing = {sameAsService:true,street:'',unit:'',city:'',state:'NY',zip:''};
+  state.billing = {sameAsService:true,street:'',unit:'',city:'',state:'',zip:''};
   state.lmi = {mode:'doc',docType:'',fileName:'',documentId:null,householdSize:'',incomeBelow:null,nameOnDocument:'',relationship:'self',documentFormat:''};
   billRuntimeFile = null; billUploadPromise = null; billUploadGeneration += 1;
   lmiRuntimeFile = null; lmiUploadPromise = null; lmiUploadGeneration += 1;
+  // The monthly usage rows and the plan behind them belong to one enrollment,
+  // on one utility, in one market. Carrying either into the next enrollment
+  // would show the previous rep's kWh figures under a different account -
+  // exactly the divergence DocSets had below before it was reset here.
+  Object.keys(monthlyUsage).forEach(function(k){ delete monthlyUsage[k]; });
+  usagePlan = null;
+  marketAccountFields = null;
+  meterRule = null;
+  restoreLmiProgramOptions();
+  renderMonthlyUsage();
   // RC-6: DocSets holds the MULTI-FILE upload state (document_set id, the file
   // list, and the rendered filenames). It was never cleared, so the previous
   // enrollment's filename stayed on screen for the next one - looking like a
@@ -1280,6 +1308,7 @@ function resetWizardState(){
   availablePrograms = [];
   programCommitted = false;
   selfAttestation = {reference: null, occupancy: null, county: '', choice: null,
+                     source: '', programs: [],
                      countyIncomeLimits: null};
   currentEnrollmentDetail = null;
 
@@ -1312,10 +1341,19 @@ function resetWizardState(){
   const proofPanel = document.getElementById('lmi-proof-panel');
   if(proofPanel) proofPanel.style.display = '';
   // Rebuilt from the next enrollment's own reference data.
+  //
+  // THE DISABLED FLAG AND THE HELP LINE ARE PART OF THAT STATE. Emptying the
+  // options while leaving `disabled` set is what produced a county selector
+  // that read "Select a county" and could not be touched, under help text
+  // naming a county from the previous enrollment's state. The next render
+  // sets all four pieces now, but the reset clears them too, so it leaves no
+  // enrollment-specific state behind on its own terms.
   ['sa-occupancy', 'sa-county'].forEach(function(id){
     const el = document.getElementById(id);
-    if(el){ el.innerHTML = ''; el.value = ''; }
+    if(el){ el.innerHTML = ''; el.value = ''; el.disabled = false; }
   });
+  const saCtyHelp = document.getElementById('sa-county-help');
+  if(saCtyHelp){ saCtyHelp.textContent = ''; saCtyHelp.style.display = 'none'; }
   const thr = document.getElementById('sa-threshold-wrap');
   if(thr) thr.style.display = 'none';
   document.querySelectorAll('.sa-opt').forEach(function(b){ b.classList.remove('selected'); });
@@ -1444,12 +1482,53 @@ let billTouched = false;   // RC-3: has the rep interacted with the bill step ye
 let lastBillParse = null;
 function freshPerchContext(){
   return {email:'', capacityZip:'', utilitySlug:'', utilityDisplay:'', projectDetails:null,
+          // THE MARKET THIS ENROLLMENT IS IN, as the SERVER resolved it from
+          // the Availability ZIP. Never derived here: the ZIP-to-state table
+          // lives in services/zip_state.py and is the same one the market
+          // gate reads, so a copy in the browser could disagree with the gate
+          // about which market an enrollment belongs to. Empty until
+          // Availability has run.
+          availabilityState:'',
           customerHasPassword:false,
           nextStepKey:null, enrollmentSubmitted:false, proofSubmitted:false, contractsGenerated:false,
           acceptanceEnabled:false, acceptanceSubmitted:false, acceptanceInFlight:false,
           agreementBackStep:2};
 }
 let perchContext = freshPerchContext();
+
+/* THE SERVICE STATE THIS ENROLLMENT SHOULD SHOW, or '' when it is not known.
+
+   ONE PLACE DECIDES, because this used to be decided four times over. The
+   markup preselected New York on both state selects; hydrateStep(2) wrote
+   `state.address.state || 'NY'`; clearCustomerBillForm() put the selects back
+   to 'NY' on every open; and the Continue handler read `value || 'NY'`. The
+   progress save, the enroll payload, the Review card and the agreement
+   address line each substituted it again. Every one of those was correct
+   while UBS enrolled New York only, and every one became a way for a
+   Virginia or Minnesota enrollment - whose market had ALREADY been resolved
+   at Availability - to be relabelled NY by a screen the rep never touched.
+   A markup default is indistinguishable from a deliberate choice, so nothing
+   downstream could tell it had happened.
+
+   This is also why the markup now carries a blank option rather than no
+   default: a <select> with no empty value cannot express "not known yet",
+   and the capture handler in collectCustomerBillInputs() had to guess from
+   the typed address fields whether the select meant anything at all.
+
+   Precedence:
+     1. What is already on this enrollment's address. A stored address is a
+        fact about the customer and outranks anything derived.
+     2. The market Availability resolved, from the server. This is the whole
+        point: the state was determined once, from the ZIP, and the rep should
+        not be asked for it again.
+     3. Empty. NOT New York. An unknown state leaves the field blank and
+        Continue refuses it, which is a question a rep can answer - unlike a
+        wrong state they had no reason to look at. */
+function enrollmentServiceState(){
+  const stored = String((state.address && state.address.state) || '').trim();
+  if(stored) return stored.toUpperCase();
+  return String(perchContext.availabilityState || '').trim().toUpperCase();
+}
 
 async function loadUtilityRules(){
   if(Object.keys(utilityRules).length) return;
@@ -1828,6 +1907,10 @@ function wireZipDrivenUtilities(step){
         || 'No supported utilities were found for that ZIP code.', true);
       return;
     }
+    // THE RESOLVED MARKET, recorded the moment the server resolves it. This
+    // is what spares the rep picking the same state twice on the next step,
+    // and it is the server's answer rather than this file's opinion.
+    if(body.state) perchContext.availabilityState = String(body.state).toUpperCase();
     const stillOffered = options.some(function(o){ return o.value === keep; });
     const keptLabel = keep ? labelFor(keep) : '';
     // `keep` is passed through as-is: paint() is the ONE place that decides
@@ -2183,11 +2266,21 @@ async function openEnrollment(enrollmentId){
     state.address.street = e.service_address.street || '';
     state.address.unit   = e.service_address.unit   || '';
     state.address.city   = e.service_address.city   || '';
-    // THE STATE WAS NEVER RESTORED, and resetWizardState() defaults it to 'NY'.
-    // Every later save reads state.address.state, so reopening a Virginia
-    // enrollment and pressing Continue rewrote it as a New York one. Data
-    // corruption, silent, and only on the market we just added.
-    state.address.state  = e.service_address.state  || 'NY';
+    // THE STATE WAS NEVER RESTORED, and resetWizardState() defaulted it to
+    // 'NY'. Every later save reads state.address.state, so reopening a
+    // Virginia enrollment and pressing Continue rewrote it as a New York one.
+    // Data corruption, silent, and only on the market we had just added.
+    //
+    // The 'NY' fallback that first fixed it was the same bug in miniature: a
+    // stored address with no state became a New York one here. e.service_state
+    // is the backend's resolution of this enrollment's Availability ZIP, which
+    // is the right answer and is already in this payload - and '' when even
+    // that is unknown, which hydrateStep(2) renders as a blank field and
+    // checkBillReady() refuses. perchContext.availabilityState is NOT used
+    // here: it is assigned further down this same function, so at this point
+    // it still holds the PREVIOUS enrollment's market.
+    state.address.state  = String(e.service_address.state
+                                  || e.service_state || '').toUpperCase();
     state.address.zip    = e.service_address.zip    || '';
   }
   if(e.utility_account){
@@ -2195,6 +2288,15 @@ async function openEnrollment(enrollmentId){
     state.customer.podId = e.utility_account.secondary_account_identifier || '';
     // Required by some markets and persisted, but not previously restored.
     state.customer.meterNumber = e.utility_account.meter_number || '';
+    // Monthly usage, for the markets that collect it. The server hands back
+    // the parsed rows; the keys are rebuilt the same way renderMonthlyUsage()
+    // builds them, so a reopened enrollment shows the months the rep typed.
+    Object.keys(monthlyUsage).forEach(function(k){ delete monthlyUsage[k]; });
+    (e.utility_account.monthly_usages || []).forEach(function(row){
+      if(row && row.year != null && row.month != null){
+        monthlyUsage[monthKey(row)] = String(row.usage_value);
+      }
+    });
   }
   if(e.billing_address){
     state.billing.sameAsService = e.billing_address.same_as_service !== false;
@@ -2253,6 +2355,12 @@ async function openEnrollment(enrollmentId){
   perchContext.utilityDisplay = e.utility_name || '';
   perchContext.capacityZip = e.service_zip
     || (e.service_address ? e.service_address.zip : '') || '';
+  // THE RESOLVED MARKET, restored on reopen the same way the ZIP above is.
+  // e.service_state is the backend's own resolution of e.service_zip, so a
+  // resumed enrollment and a live one agree on the state without either of
+  // them resolving a ZIP here. Empty when Availability has not run.
+  perchContext.availabilityState =
+    String(e.service_state || '').toUpperCase();
   perchContext.nextStepKey = e.workflow_step_key || null;
 
   currentEnrollmentDetail = e;   // persisted workflow_last_response for resume
@@ -2717,15 +2825,19 @@ function buildCustomerProgress(){
   const zip    = (state.address.zip    || '').trim();
   const haveAddress = !!(street && city && /^\d{5}$/.test(zip));
   if(haveAddress){
+    // THE STATE IS THE ENROLLMENT'S OWN, never a substituted 'NY'. A progress
+    // save runs on Save & Exit and on step changes, so a literal here was a
+    // way for an unattended save to relabel the market.
+    const svcState = enrollmentServiceState();
     payload.service_address = {street: street, unit: (state.address.unit || '').trim(),
-                               city: city, state: state.address.state || 'NY', zip: zip};
+                               city: city, state: svcState, zip: zip};
 
     // Billing rides with the service address, because utility_accounts and
     // billing both hang off it.
     if(state.billing.sameAsService !== false){
       payload.billing_address = {same_as_service: true, street: street,
                                  unit: (state.address.unit || '').trim(), city: city,
-                                 state: state.address.state || 'NY', zip: zip};
+                                 state: svcState, zip: zip};
     } else {
       const bs = (state.billing.street || '').trim();
       const bc = (state.billing.city   || '').trim();
@@ -2733,7 +2845,7 @@ function buildCustomerProgress(){
       if(bs && bc && /^\d{5}$/.test(bz)){
         payload.billing_address = {same_as_service: false, street: bs,
                                    unit: (state.billing.unit || '').trim(), city: bc,
-                                   state: state.billing.state || state.address.state || 'NY',
+                                   state: state.billing.state || svcState,
                                    zip: bz};
       }
     }
@@ -3101,11 +3213,14 @@ function hydrateStep(n){
     document.getElementById('a-street').value = state.address.street;
     document.getElementById('a-unit').value = state.address.unit;
     document.getElementById('a-city').value = state.address.city;
-    document.getElementById('a-state').value = state.address.state || 'NY';
+    // The state Availability already resolved, or blank - never 'NY'. See
+    // enrollmentServiceState().
+    document.getElementById('a-state').value = enrollmentServiceState();
     document.getElementById('a-zip').value = state.address.zip;
       document.getElementById('billing-same').checked = state.billing.sameAsService !== false;
     document.getElementById('b-street').value = state.billing.street || '';
-    document.getElementById('b-state').value = state.billing.state || state.address.state || 'NY';
+    document.getElementById('b-state').value =
+      state.billing.state || enrollmentServiceState();
     document.getElementById('b-unit').value = state.billing.unit || '';
     document.getElementById('b-city').value = state.billing.city || '';
     document.getElementById('b-zip').value = state.billing.zip || '';
@@ -3188,9 +3303,39 @@ function acctLengthText(rule){
   return lengths.join(' or ') + ' digits';
 }
 
+/* Does this market publish its own rule for one of the account fields?
+   When it does, that rule is the one both sides enforce and the local
+   perch_utilities row must not get a second vote. */
+function marketFieldRule(fieldType){
+  return (marketAccountFields || []).filter(function(f){
+    return f.field_type === fieldType; })[0] || null;
+}
+
 function acctLengthOk(rule, value){
-  const lengths = acctLengthsFor(rule);
   const raw = String(value || '').trim();
+
+  // THE MARKET'S PATTERN WINS WHERE THERE IS ONE.
+  //
+  // This used to begin with /^\d+$/ and nothing could get past it. Xcel
+  // Energy Minnesota publishes an account format with a fixed prefix, an
+  // OPTIONAL HYPHEN and a RANGE of lengths - and the hyphenated form is what
+  // is printed on the bill - so a rep typing the number off the bill had
+  // Continue disabled by a digits-only test no published rule anywhere asked
+  // for, with the local length rule never even consulted. The local rule
+  // could not have helped: it is one integer, and that format is a prefix, a
+  // separator and a range.
+  //
+  // So: a market that publishes a rule for this field decides, through the
+  // same validateMarketAccountField() the hint text uses, which means the
+  // field and the sentence under it can never disagree. A market that
+  // publishes nothing - every New York utility, whose rules live in the
+  // local table - falls through to the digits-and-length test below,
+  // unchanged.
+  if(marketFieldRule('account_number')){
+    return validateMarketAccountField('account_number', raw) === null;
+  }
+
+  const lengths = acctLengthsFor(rule);
   if(!/^\d+$/.test(raw)) return false;
   return !lengths.length || lengths.indexOf(raw.length) !== -1;
 }
@@ -3251,9 +3396,9 @@ async function applyMarketAccountFields(){
   if(!meterField) return;
   const slug = perchContext && perchContext.utilitySlug;
   if(!slug){ meterField.style.display = 'none'; return; }
-  let fields;
+  let fields, body;
   try{
-    const body = await apiFetch('/api/markets/utility-account-fields?utility='
+    body = await apiFetch('/api/markets/utility-account-fields?utility='
       + encodeURIComponent(slug));
     fields = body.fields || [];
   }catch(e){
@@ -3271,10 +3416,206 @@ async function applyMarketAccountFields(){
   // NY utilities that DO require it are untouched, because they appear in
   // `fields` and so never reach this branch.
   const podField = document.getElementById('pod-id-field');
-  const hasSecondary = fields.some(function(f){
-    return f.field_type === 'secondary_account_identifier'; });
-  if(podField && fields.length && !hasSecondary) podField.style.display = 'none';
+  const secondary = fields.filter(function(f){
+    return f.field_type === 'secondary_account_identifier'; })[0];
+  if(podField && fields.length && !secondary) podField.style.display = 'none';
+  refreshSecondaryIdLabel(secondary);
+  // The derived plan, present only for a market that collects monthly usage.
+  usagePlan = body.usage_plan || null;
+  renderMonthlyUsage();
+  // The keypads follow the patterns this market just published.
+  refreshFieldKeypads();
+  // The accepted proof documents are per-market too, and this is where the
+  // utility is known. Not awaited: the LMI step is several screens away, and
+  // nothing on this one depends on the answer.
+  refreshLmiProgramOptions();
   checkBillReady();
+}
+
+/* ---------------- MONTHLY USAGE ----------------
+   For the markets that collect it. Every month offered, every limit named and
+   the whole shape of this section comes from the server's `usage_plan`, which
+   it derives from the constraints Perch published on the monthly_usages field
+   (see GET /api/markets/utility-account-fields). Nothing here knows how far
+   back a market looks, which months count as recent, what day of the month
+   the current one becomes usable, or what the annual floor is.
+
+   THE SERVER IS THE AUTHORITY ON THE SET. services/perch/usage_rules.py
+   validates it before the enroll call and its message is what the rep sees on
+   submit. What happens here is only enough to keep Continue honest while the
+   rep types: a row with a value, at least one recent month, no gap, and the
+   annualized figure inside the published limits - all of it decided from
+   facts the server sent rather than rules restated. */
+let usagePlan = null;            // the server's derived plan, or null
+const monthlyUsage = {};         // "YYYY-MM" -> the string the rep typed
+
+function monthKey(m){ return m.year + '-' + String(m.month).padStart(2, '0'); }
+
+function renderMonthlyUsage(){
+  const wrap = document.getElementById('monthly-usage-field');
+  const rows = document.getElementById('monthly-usage-rows');
+  const intro = document.getElementById('monthly-usage-intro');
+  const label = document.getElementById('monthly-usage-label');
+  if(!wrap || !rows) return;
+  if(!usagePlan || !(usagePlan.months || []).length){
+    wrap.style.display = 'none';
+    rows.innerHTML = '';
+    return;
+  }
+  wrap.style.display = 'block';
+  const field = marketFieldRule('monthly_usages');
+  if(label) label.textContent = (field && field.field_name) || 'Monthly usage';
+  if(intro){
+    const recent = usagePlan.months.filter(function(m){ return m.recent; })
+      .map(function(m){ return m.label; });
+    const parts = [];
+    if(field && field.help_text) parts.push(field.help_text + '.');
+    // The requirement in the rep's terms, built from the months the server
+    // flagged rather than from a number written here.
+    if(recent.length) parts.push('Include at least one of ' + recent.join(', ') + '.');
+    parts.push('Months must run without a gap.');
+    intro.textContent = parts.join(' ');
+  }
+  rows.innerHTML = usagePlan.months.map(function(m){
+    const key = monthKey(m);
+    const value = monthlyUsage[key] == null ? '' : monthlyUsage[key];
+    return '<div class="mu-row">'
+      + '<label class="mu-month" for="mu-' + esc(key) + '">' + esc(m.label)
+      + (m.recent ? ' <em>recent</em>' : '') + '</label>'
+      + '<input type="text" class="mono-field" id="mu-' + esc(key) + '"'
+      + ' inputmode="numeric" placeholder="kWh" value="' + esc(String(value)) + '"'
+      + ' oninput="onMonthlyUsageInput(\'' + esc(key) + '\', this.value)">'
+      + '</div>';
+  }).join('');
+}
+
+function onMonthlyUsageInput(key, value){
+  const raw = String(value || '').trim();
+  if(raw) monthlyUsage[key] = raw; else delete monthlyUsage[key];
+  checkBillReady();
+}
+
+/* The rows the rep has filled in, oldest first, in the shape the API takes.
+   A blank row is not an entry - it is a month the rep did not supply. */
+function monthlyUsageEntries(){
+  if(!usagePlan) return [];
+  return (usagePlan.months || []).slice().reverse().filter(function(m){
+    return monthlyUsage[monthKey(m)] != null
+        && String(monthlyUsage[monthKey(m)]).trim() !== '';
+  }).map(function(m){
+    return {month: m.month, year: m.year,
+            usage_value: Number(monthlyUsage[monthKey(m)])};
+  });
+}
+
+/* Why the set is not acceptable yet, or null. Short wording: the server's own
+   sentence is the one a rep sees if a set gets as far as the enroll call. */
+function monthlyUsageProblem(){
+  if(!usagePlan || !(usagePlan.months || []).length) return null;
+  const months = usagePlan.months;
+  const filled = months.filter(function(m){
+    const v = monthlyUsage[monthKey(m)];
+    return v != null && String(v).trim() !== '';
+  });
+  if(!filled.length) return 'Enter at least one month of usage';
+  for(let i = 0; i < filled.length; i++){
+    const v = String(monthlyUsage[monthKey(filled[i])]).trim();
+    if(!/^\d+$/.test(v) || Number(v) <= 0){
+      return filled[i].label + ': usage must be a whole number of kWh above 0';
+    }
+  }
+  // `months` is newest first, so positions in it are months apart by one.
+  const positions = filled.map(function(m){ return months.indexOf(m); })
+    .sort(function(a, b){ return a - b; });
+  for(let i = 1; i < positions.length; i++){
+    if(positions[i] !== positions[i - 1] + 1){
+      return 'The months must run without a gap';
+    }
+  }
+  if(months.some(function(m){ return m.recent; })
+     && !filled.some(function(m){ return m.recent; })){
+    const names = months.filter(function(m){ return m.recent; })
+      .map(function(m){ return m.label; }).join(', ');
+    return 'Include at least one of these recent months: ' + names;
+  }
+  // Perch's own definition: the mean of the months supplied, times twelve.
+  const values = filled.map(function(m){
+    return Number(monthlyUsage[monthKey(m)]); });
+  const annual = Math.round(values.reduce(function(a, b){ return a + b; }, 0)
+                            / values.length * 12);
+  const low = usagePlan.min_annual_usage_kwh;
+  const high = usagePlan.max_annual_usage_kwh;
+  if(low != null && annual < Number(low)){
+    return 'These months work out to about ' + annual.toLocaleString()
+         + ' kWh a year, below the ' + Number(low).toLocaleString()
+         + ' kWh minimum for this program';
+  }
+  if(high != null && annual > Number(high)){
+    return 'These months work out to about ' + annual.toLocaleString()
+         + ' kWh a year, above the ' + Number(high).toLocaleString()
+         + ' kWh maximum for this program';
+  }
+  return null;
+}
+
+function refreshMonthlyUsageHint(){
+  const help = document.getElementById('monthly-usage-help');
+  if(!help) return;
+  if(!usagePlan){ help.textContent = ''; help.style.color = ''; return; }
+  const filled = (usagePlan.months || []).some(function(m){
+    const v = monthlyUsage[monthKey(m)];
+    return v != null && String(v).trim() !== '';
+  });
+  const problem = filled ? monthlyUsageProblem() : null;
+  if(problem){
+    help.textContent = problem + '.';
+    help.style.color = 'var(--danger)';
+  } else {
+    help.textContent = '';
+    help.style.color = '';
+  }
+}
+
+/* CALL THE SECOND IDENTIFIER WHAT THE UTILITY CALLS IT.
+
+   The field is labelled "POD ID" in the markup because for years every
+   utility that had one called it that. Xcel Energy Minnesota calls its
+   secondary identifier a PREMISES NUMBER, and a rep looking at a Minnesota
+   bill for something named POD ID will not find one - the words are the whole
+   instruction on this field.
+
+   The market publishes the name (fields[].field_name), so it is used verbatim
+   whenever there is one, and the markup's own label stands when there is not,
+   which is every NY utility. Nothing here maps a name to a state or a
+   utility; it renders the string Perch sent. */
+const DEFAULT_SECONDARY_ID_LABEL = 'POD ID';
+function refreshSecondaryIdLabel(field){
+  const label = document.querySelector('#pod-id-field label');
+  if(!label) return;
+  const name = field && field.field_name;
+  label.textContent = name || DEFAULT_SECONDARY_ID_LABEL;
+}
+
+/* The SECONDARY IDENTIFIER's hint, derived from the CURRENT value - the same
+   treatment the account number and meter number already get, so a correct
+   Premises Number stops being told it is required. */
+function refreshSecondaryIdHint(){
+  const help = document.getElementById('pod-rule-help');
+  const el = document.getElementById('c-pod');
+  if(!help) return;
+  const field = marketFieldRule('secondary_account_identifier');
+  if(!field) return;        // no market rule: keep the local NY sentence
+  const value = el ? (el.value || '').trim() : '';
+  const problem = value
+    ? validateMarketAccountField('secondary_account_identifier', value) : null;
+  if(problem){
+    help.textContent = problem;
+    help.style.color = 'var(--danger)';
+  } else {
+    const label = field.field_name || DEFAULT_SECONDARY_ID_LABEL;
+    help.textContent = field.help_text ? (label + ': ' + field.help_text + '.') : '';
+    help.style.color = '';
+  }
 }
 
 /* The ACCOUNT NUMBER field's hint, derived from the CURRENT value.
@@ -3321,6 +3662,53 @@ function refreshAcctHint(){
    still displayed a red demand to enter a valid ten-digit meter number. The
    text now describes the format while the field is empty or correct, and only
    turns into an error when the value actually fails the market's own pattern. */
+/* THE KEYBOARD A REP GETS, decided by the market's own patterns.
+
+   #c-meter, #c-acct and #c-pod all ship inputmode="numeric", which was right
+   while every published format was digits. Delmarva Power MD's meter number
+   is not: 12 uppercase alphanumerics, or 3 uppercase letters followed by 9
+   digits. A numeric keypad on a phone makes a value with letters in it
+   awkward at best and unenterable at worst - and the field is required, so
+   the enrollment stops there.
+
+   So the keypad follows the patterns: numeric only while every published
+   pattern for that field can match digits alone. Nothing here lists a
+   utility or a state, and a field the market says nothing about keeps the
+   markup's own setting. */
+function patternsAllowNonDigits(field){
+  const patterns = (field && field.patterns) || [];
+  if(!patterns.length) return false;
+  // A pattern that matches a digits-only string is satisfiable numerically.
+  // Anything else - letters, a required prefix, a separator - is not.
+  return patterns.some(function(p){
+    try{
+      const re = new RegExp('^(?:' + p + ')$');
+      for(let n = 1; n <= 24; n++){
+        if(re.test('0'.repeat(n))) return false;
+      }
+      return true;
+    }catch(e){ return false; }   // malformed upstream pattern: leave as-is
+  });
+}
+
+function refreshFieldKeypads(){
+  [['account_number', 'c-acct'],
+   ['secondary_account_identifier', 'c-pod'],
+   ['meter_number', 'c-meter']].forEach(function(pair){
+    const el = document.getElementById(pair[1]);
+    if(!el) return;
+    const field = marketFieldRule(pair[0]);
+    if(!field){ return; }        // no market rule: keep the markup's setting
+    if(patternsAllowNonDigits(field)){
+      el.setAttribute('inputmode', 'text');
+      el.setAttribute('autocapitalize', 'characters');
+    } else {
+      el.setAttribute('inputmode', 'numeric');
+      el.removeAttribute('autocapitalize');
+    }
+  });
+}
+
 function refreshMeterHint(){
   const help = document.getElementById('meter-rule-help');
   const el = document.getElementById('c-meter');
@@ -3380,8 +3768,22 @@ function toggleBillingAddress(runCheck=true){
 }
 
 function podLooksValid(rule, value){
-  if(!rule || !rule.requires_pod_id) return true;
   value = (value || '').trim();
+
+  // Same layering as acctLengthOk(): the market's published rule for the
+  // secondary identifier decides when there is one, and the local
+  // perch_utilities POD columns answer when there is not.
+  //
+  // The two rules agree today for Xcel Energy MN - nine digits either way -
+  // but they agree by luck, not by construction: the local row is UBS's
+  // transcription and the pattern is Perch's own. Where they ever diverge,
+  // the side that will actually reject the enrollment is the one that should
+  // be stopping the rep.
+  const published = marketFieldRule('secondary_account_identifier');
+  if(published) return validateMarketAccountField(
+      'secondary_account_identifier', value) === null;
+
+  if(!rule || !rule.requires_pod_id) return true;
   const pod = rule.pod_id || {};
   if(!value) return false;
   if(pod.length && value.length !== Number(pod.length)) return false;
@@ -3396,6 +3798,8 @@ function checkBillReady(){
   renderBillReadPanel();
   refreshMeterHint();
   refreshAcctHint();
+  refreshSecondaryIdHint();
+  refreshMonthlyUsageHint();
   const first = document.getElementById('c-first').value.trim();
   const last = document.getElementById('c-last').value.trim();
   const acct = document.getElementById('c-acct').value.trim();
@@ -3415,6 +3819,9 @@ function checkBillReady(){
   const billingOk = sameBilling || (
     document.getElementById('b-street').value.trim() &&
     document.getElementById('b-city').value.trim() &&
+    // The billing state is checked for the same reason the service one is
+    // below: its markup default is gone, so blank is now reachable.
+    document.getElementById('b-state').value.trim() &&
     /^\d{5}$/.test(document.getElementById('b-zip').value.trim())
   );
   // RC-3: collect WHY, not just whether. A dead Continue with no explanation is
@@ -3425,25 +3832,67 @@ function checkBillReady(){
   // A dual-program location has no branch until the rep chooses, so Continue
   // stays disabled and the reason is listed with the rest.
   if(availablePrograms.length > 1 && !selectedProgram) missing.push('Choose a savings program');
+  // E2.1: and a location whose county decides has no programs to choose from
+  // yet. Without this the list was empty, Continue was live, and the rep was
+  // stopped at /enroll by "more than one available program" instead - a true
+  // statement about capacity they had not been given a way to narrow.
+  if(programCountyOutstanding) missing.push("Select the customer's county");
   if(!state.bill.fileName) missing.push('Upload the utility bill');
   if(!first || !last) missing.push('Customer first and last name');
+  // THE REASON COMES FROM THE RULE THAT ACTUALLY REJECTED THE VALUE.
+  //
+  // Both of these used to describe the LOCAL rule whatever had failed, which
+  // in a market whose format Perch publishes meant a count of digits for a
+  // format that is not a count of digits: "must be  digits ... you entered
+  // 11" for an Xcel account number whose published form is 51- followed by
+  // eight to eleven. validateMarketAccountField() already phrases the market
+  // case, using the market's own field name and help text, so the message
+  // and the test now come from one place.
+  const acctPublished = marketFieldRule('account_number');
   if(!acct){
-    missing.push('Utility account number');
+    missing.push(acctPublished
+      ? ((acctPublished.field_name || 'Account number') + ' for this utility')
+      : 'Utility account number');
   } else if(!acctOk){
+    const marketProblem = acctPublished
+      ? validateMarketAccountField('account_number', acct) : null;
     const wording = acctLengthText(rule);
-    missing.push(wording
-      ? ('Account number must be ' + wording + ' for ' +
-         ((rule && rule.display_name) || 'this utility') + ' — you entered ' + acct.length)
-      : 'Account number must contain digits only');
+    missing.push(marketProblem
+      || (wording
+        ? ('Account number must be ' + wording + ' for ' +
+           ((rule && rule.display_name) || 'this utility') + ' — you entered ' + acct.length)
+        : 'Account number must contain digits only'));
   }
   if(!podOk){
+    const secondaryPublished = marketFieldRule('secondary_account_identifier');
     const podRule = rule && rule.pod_id;
-    missing.push(podRule && podRule.description
-      ? ((rule.display_name || 'This utility') + ' requires a POD ID (' + podRule.description + ')')
-      : 'Valid POD / secondary identifier');
+    missing.push(
+      (secondaryPublished && validateMarketAccountField(
+        'secondary_account_identifier',
+        document.getElementById('c-pod').value))
+      || (podRule && podRule.description
+        ? ((rule.display_name || 'This utility') + ' requires a POD ID (' + podRule.description + ')')
+        : 'Valid POD / secondary identifier'));
   }
+  // Monthly usage, for a market that collects it. monthlyUsageProblem()
+  // returns null for every market that does not, so this adds nothing to a
+  // New York enrollment's list.
+  const usageProblem = monthlyUsageProblem();
+  if(usageProblem) missing.push(usageProblem);
   if(!street) missing.push('Service street address');
   if(!city) missing.push('Service city');
+  // SERVICE STATE IS NOW A REAL REQUIREMENT.
+  //
+  // It never used to be, because the select could not be empty: the markup
+  // shipped <option value="NY" selected>. Removing that default - so a
+  // Virginia or Minnesota enrollment stops being relabelled NY - makes blank
+  // reachable for the first time, and blank must stop Continue rather than
+  // flow into the Perch payload. Normally it is already filled in from the
+  // state Availability resolved, so a rep sees this only when the state
+  // genuinely is not known.
+  if(!document.getElementById('a-state').value.trim()){
+    missing.push('Service state');
+  }
   if(!/^\d{5}$/.test(zip)) missing.push('5-digit service ZIP');
   if(!billingOk) missing.push('Complete billing address (or tick "same as service")');
   // BILL AMOUNT IS NOT PART OF THIS WORKFLOW. There is no rep field for it,
@@ -3553,8 +4002,16 @@ async function submitBill(){
     unit: document.getElementById('a-unit').value.trim(),
     city: document.getElementById('a-city').value.trim(),
     // Read the SELECTED state. This was hardcoded 'NY' while the field was a
-    // readonly NY input, so the new dropdown would have been silently ignored.
-    state: (document.getElementById('a-state').value || 'NY').trim(),
+    // readonly NY input, so the new dropdown would have been silently ignored
+    // - and the `|| 'NY'` that replaced it was the same bug one step along: a
+    // blank select became a New York enrollment on its way to Perch.
+    //
+    // Nothing is substituted here. The select cannot be blank at this point,
+    // because checkBillReady() requires a service state before Continue is
+    // enabled; if it somehow is, an empty string is the honest value and the
+    // backend's own validation refuses it, rather than a plausible state
+    // nobody chose being sent to Perch.
+    state: document.getElementById('a-state').value.trim().toUpperCase(),
     zip: document.getElementById('a-zip').value.trim()
   };
   const sameBilling = document.getElementById('billing-same').checked;
@@ -3563,8 +4020,10 @@ async function submitBill(){
     street: sameBilling ? state.address.street : document.getElementById('b-street').value.trim(),
     unit: sameBilling ? state.address.unit : document.getElementById('b-unit').value.trim(),
     city: sameBilling ? state.address.city : document.getElementById('b-city').value.trim(),
+    // No 'NY' substitution here either: a separate billing address with a
+    // blank state is refused by checkBillReady() below, not quietly filled in.
     state: sameBilling ? state.address.state
-                       : (document.getElementById('b-state').value || 'NY').trim(),
+                       : document.getElementById('b-state').value.trim().toUpperCase(),
     zip: sameBilling ? state.address.zip : document.getElementById('b-zip').value.trim()
   };
   // Contact & login now live on this screen; collect them with the rest.
@@ -3587,14 +4046,18 @@ async function submitBill(){
     }
     const payload = {
       customer:{first_name:state.customer.first,last_name:state.customer.last,email:state.customer.email,phone:state.customer.phone || null},
-      // THE SELECTED STATE, not a literal. These two lines previously sent
-      // 'NY' unconditionally, which silently discarded the value read from the
+      // THE SELECTED STATE, not a literal. These two lines once sent 'NY'
+      // unconditionally, which silently discarded the value read from the
       // dropdown ~30 lines above and persisted every enrollment as New York.
-      // 'NY' is still the DEFAULT - set in the initial state and selected in
-      // the markup - so an NY enrollment sends exactly what it always did,
-      // while a Virginia enrollment now sends VA.
-      service_address:{street:state.address.street,unit:state.address.unit,city:state.address.city,state:state.address.state||'NY',zip:state.address.zip},
-      billing_address:{same_as_service:state.billing.sameAsService,street:state.billing.street,unit:state.billing.unit,city:state.billing.city,state:state.billing.state||state.address.state||'NY',zip:state.billing.zip},
+      //
+      // The `|| 'NY'` that replaced it was a quieter version of the same
+      // thing: correct only for as long as NY was the markup default, and a
+      // wrong market the moment the default was removed. There is no literal
+      // left. enrollmentServiceState() answers from this enrollment's own
+      // address, or from the market Availability resolved, or '' - and the
+      // backend refuses '' rather than Perch receiving a state nobody chose.
+      service_address:{street:state.address.street,unit:state.address.unit,city:state.address.city,state:enrollmentServiceState(),zip:state.address.zip},
+      billing_address:{same_as_service:state.billing.sameAsService,street:state.billing.street,unit:state.billing.unit,city:state.billing.city,state:state.billing.state||enrollmentServiceState(),zip:state.billing.zip},
       utility_account:Object.assign(
         {utility_name:perchContext.utilitySlug,
          meter_number:state.customer.meterNumber || null},
@@ -3606,7 +4069,12 @@ async function submitBill(){
         // Same rule as the progress save: an untouched masked field is not an
         // edit, so it is left out and the stored value stands.
         isMaskedValue(state.customer.acct)
-          ? {} : {account_number:state.customer.acct})
+          ? {} : {account_number:state.customer.acct},
+        // MONTHLY USAGE, only where the market collects it. Sent as a list;
+        // the key is absent for every market that publishes no
+        // monthly_usages field, and absent means "not supplied", so a New
+        // York save is byte-identical to what it was.
+        usagePlan ? {monthly_usages:monthlyUsageEntries()} : {})
     };
     if(state.project.id) payload.project_id = state.project.id;
     await apiFetch('/api/enrollments/' + currentDraft.enrollment_id, {method:'PATCH', body:JSON.stringify(payload)});
@@ -4261,13 +4729,82 @@ const lmiTypes = [
   {label:'Disability benefits letter', sourceType:null, defaultDocType:'letter', dac:false, re:/Disability Benefits|SSDI/i},
   {label:'SLIP', sourceType:null, defaultDocType:'', dac:true, re:/\bSLIP\b/i},
 ];
+/* THE PROOF DOCUMENTS THIS MARKET ACCEPTS, from Perch, or null when unknown.
+
+   `lmiTypes` above is New York's list and stays New York's list: it carries
+   the OCR patterns, which only exist for those documents. Minnesota accepts
+   three that have never been in it - MinnesotaCare, the Minnesota Family
+   Investment Program and Medicare D-SNP - and does NOT accept two that are,
+   so a second hardcoded list would have been the same mistake twice. The
+   market publishes its own, so the market is asked. */
+let marketProofDocTypes = null;
+
+/* The markup's own options, kept once so they can be put back.
+
+   Without this, switching from a Minnesota enrollment to a New York one left
+   Minnesota's documents in the dropdown: the options are in the DOM, and
+   nothing that reset the wizard state reset the markup. Captured lazily on
+   first use rather than at load, because this module is evaluated before the
+   step exists in some harness contexts. */
+let lmiProgramMarkupOptions = null;
+
+function restoreLmiProgramOptions(){
+  const select = document.getElementById('lmi-doctype');
+  marketProofDocTypes = null;
+  if(select && lmiProgramMarkupOptions !== null){
+    select.innerHTML = lmiProgramMarkupOptions;
+  }
+}
+
+async function refreshLmiProgramOptions(){
+  const select = document.getElementById('lmi-doctype');
+  if(!select) return;
+  if(lmiProgramMarkupOptions === null) lmiProgramMarkupOptions = select.innerHTML;
+  const slug = perchContext && perchContext.utilitySlug;
+  if(!slug) return;
+  let types;
+  try{
+    const body = await apiFetch('/api/markets/proof-doc-source-types?utility_slug='
+      + encodeURIComponent(slug));
+    types = body.source_types || [];
+  }catch(e){
+    // Unavailable, or a market that publishes nothing: the markup's own
+    // options are the answer, and they are put back rather than left as
+    // whatever the previous utility set. Never guess a document into or out
+    // of the accepted list.
+    restoreLmiProgramOptions();
+    return;
+  }
+  if(!types.length){ restoreLmiProgramOptions(); return; }
+  marketProofDocTypes = types;
+  // The rep's choice survives the swap when the market still accepts it.
+  const chosen = select.value;
+  select.innerHTML = '<option value="">Select a qualifying program</option>'
+    + types.map(function(t){
+        return '<option value="' + esc(t.value) + '">' + esc(t.label || t.value)
+             + '</option>';
+      }).join('');
+  if(types.some(function(t){ return t.value === chosen; })) select.value = chosen;
+  checkLmiReady();
+}
+
 function lmiTypeForLabel(value){
   // The select now carries the Perch source_type directly. Legacy labels are
   // still accepted so any stored value keeps resolving.
   if(!value) return null;
-  return lmiTypes.find(x => x.sourceType === value)
-      || lmiTypes.find(x => x.label === value)
-      || null;
+  const local = lmiTypes.find(x => x.sourceType === value)
+             || lmiTypes.find(x => x.label === value);
+  if(local) return local;
+  // A document this MARKET publishes that the local list has never held. It
+  // is submittable - that is what publishing it means - and it simply has no
+  // OCR pattern, so nothing auto-classifies it and the rep's own choice
+  // stands. `re` is deliberately absent rather than null-and-matched:
+  // classifyLmiDoc() iterates lmiTypes only, never this.
+  const published = (marketProofDocTypes || []).find(t => t.value === value);
+  return published
+    ? {label: published.label || published.value, sourceType: published.value,
+       defaultDocType: '', dac: false}
+    : null;
 }
 
 /* Program changed: nothing is auto-guessed. Format stays whatever the rep (or
@@ -4679,7 +5216,11 @@ function fillReview(){
   const addrEl = document.getElementById('rv-address');
   if(addrEl){
     const line1 = state.address.street + (state.address.unit ? ', ' + state.address.unit : '');
-    const st = state.address.state || 'NY';
+    // No 'NY' fallback. This is the card a rep reads back to the customer
+    // before committing, so a state nobody chose is worse here than no state:
+    // the join below drops an empty one and the line reads "City 12345",
+    // which is visibly incomplete rather than confidently wrong.
+    const st = enrollmentServiceState();
     addrEl.innerHTML = esc(line1) + '<br>' +
       esc([state.address.city, st].filter(Boolean).join(', ') + ' ' + (state.address.zip || '')).trim();
   }
@@ -5100,14 +5641,19 @@ function agrBackdrop(e){ if(e.target && e.target.id === 'agr-overlay') closeAgre
    THE STATE COMES FROM THE ADDRESS. Both summary builders used to append a
    hardcoded ', NY ' before the ZIP, so a Virginia enrollment's agreement card
    read "...,ding Fredericksburg, NY 22401". The address row has carried its own
-   state since the enroll-payload fix; this reads it. 'NY' survives only as the
-   fallback for a legacy row that never stored one, matching the default the
-   wizard's own state object uses. */
+   state since the enroll-payload fix; this reads it.
+
+   NO 'NY' FALLBACK. There used to be one here for a legacy row that never
+   stored a state, justified as matching the wizard's own default - and when
+   that default was removed, the justification went with it. A legacy row with
+   no state now renders without one, so the line reads "street, city 22401":
+   incomplete, which is true, instead of naming a state the record does not
+   contain. This text appears on an agreement a customer signs. */
 function agrAddressLine(a){
   const addr = a || {};
   const line = [addr.street, addr.unit, addr.city].filter(Boolean).join(', ');
   if(!line) return '';
-  const st = addr.state || 'NY';
+  const st = String(addr.state || '').trim().toUpperCase();
   const tail = [st, addr.zip].filter(Boolean).join(' ');
   return tail ? (line + ', ' + tail) : line;
 }
@@ -6251,6 +6797,12 @@ let availablePrograms = [];
 // rendering; enrollments.selected_savings_percent is the authority.
 let selectedSavingsPercent = null;
 let savingsSelectionRequired = false;
+// E2.1: whether the county is still owed. An empty program list with the
+// county outstanding is NOT "no programs to choose", so the Continue gate -
+// which keys on availablePrograms.length - could not see that anything was
+// missing and let the rep walk into the enroll-time ambiguity error instead.
+// Held here for the same reason the rate is: the server is the authority.
+let programCountyOutstanding = false;
 // Reps from the last GET /api/admin/reps, so the edit modal can prefill.
 let adminRepCache = [];
 
@@ -6269,6 +6821,7 @@ async function loadProgramOptions(){
     return null;
   }
   availablePrograms = body.available_programs || [];
+  programCountyOutstanding = body.awaiting_county === true;
   // Hydrated from the backend for the same reason the program is: a JS
   // variable does not survive leaving the screen, and the rate is part of
   // what /enroll will be given.
@@ -6383,12 +6936,16 @@ function renderProgramOptions(body){
   // apply is not decided until the rep says where the customer lives - and
   // telling them nothing is available would be wrong AND would send them off
   // to re-check a ZIP that is perfectly fine.
+  //
+  // THE QUESTION IS ASKED HERE, next to the programs it decides. It used to
+  // be asked on the standalone "Capacity confirmed" screen, which no longer
+  // renders - the live path consumes the capacity result and goes straight to
+  // Customer & Bill - so the rep was told to answer a question that had
+  // nowhere left to be answered. See countyChoiceHtml().
+  const countyHtml = countyChoiceHtml(body);
   if(body.awaiting_county === true){
-    host.innerHTML = '<div class="prog-none"><strong>Select the customer\'s ' +
-      'county to see the available programs.</strong><p class="helper">' +
-      'Some solar capacity at this address is limited to particular counties, ' +
-      'so the programs available depend on where the customer lives. The ' +
-      'County field is on the Availability step.</p></div>';
+    host.innerHTML = countyHtml;
+    wireProgramCountySelection();
     return;
   }
   if(!availablePrograms.length){
@@ -6405,7 +6962,10 @@ function renderProgramOptions(body){
   // rather than spelled out. "Two programs are available" was correct while
   // Residential and LMI were the only possibilities and becomes a lie the
   // moment LMI_IRA appears beside them.
-  let html = '<div class="prog-head">' +
+  // The county stays on screen once answered. It decides which of these cards
+  // exist, so a rep who picked the wrong one has to be able to see it and
+  // change it - and the cards redraw from the server when they do.
+  let html = countyHtml + '<div class="prog-head">' +
     (programCommitted
       ? 'This enrollment has already been submitted. The savings program can no longer be changed.'
       : (multiple ? availablePrograms.length + ' programs are available at this address. Choose one.'
@@ -6436,8 +6996,86 @@ function renderProgramOptions(body){
   html += savingsChoiceHtml();
 
   host.innerHTML = html;
+  wireProgramCountySelection();
   updateProgramContinueState();
   renderRailProgram();
+}
+
+/* THE COUNTY, ASKED WHERE ITS CONSEQUENCE IS SHOWN.
+
+   Perch can restrict capacity to particular counties. When the restricted
+   entries offer a program or a rate the unrestricted ones do not, the server
+   offers NOTHING until the county is answered - /programs returns
+   awaiting_county with an empty list, which is the honest answer rather than
+   guessing a county or showing programs this customer may not be entitled to.
+
+   WHY IT MOVED. The County field was declared on the capacity_result workflow
+   step and rendered on the standalone "Capacity confirmed" screen. That
+   screen was removed (two destinations for one state), so after a successful
+   check the rep lands on Customer & Bill and the field is never drawn - while
+   the sentence asking them to answer it still was. The field is unchanged
+   server-side; this renders it where the programs it decides are rendered.
+
+   EVERYTHING COMES FROM THE SERVER: whether to ask (county_required, from
+   Perch's capacity restrictions), the choices (county_options, Perch's own
+   controlled list for the state) and the answer so far (selected_county). No
+   state, utility, county or program is named here, and the restriction itself
+   is never applied in the browser - the server re-resolves the programs. */
+function countyChoiceHtml(body){
+  if(!body || body.county_required !== true) return '';
+  const options = body.county_options || [];
+  const selected = body.selected_county || '';
+  if(!options.length){
+    // The county list could not be fetched. A free-text box here would invent
+    // an answer Perch never published, so this stays an explanation.
+    return '<div class="prog-none"><strong>The county list could not be ' +
+      'loaded.</strong><p class="helper">Some solar capacity at this address ' +
+      'is limited to particular counties, so the available programs cannot be ' +
+      'shown until the county is known. Reload the page to try again.</p></div>';
+  }
+  return '<div class="prog-county field">' +
+    '<label for="prog-county">County</label>' +
+    '<select id="prog-county"' + (programCommitted ? ' disabled' : '') + '>' +
+    '<option value="">Select the customer\'s county</option>' +
+    options.map(function(c){
+      return '<option value="' + esc(c) + '"' +
+        (c === selected ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('') +
+    '</select>' +
+    '<p class="helper">Some solar capacity at this address is limited to ' +
+    'particular counties, so the programs available depend on where the ' +
+    'customer lives.</p>' +
+    '<p class="alert alert-error" id="prog-county-err" style="display:none;"></p>' +
+    '</div>';
+}
+
+function wireProgramCountySelection(){
+  const el = document.getElementById('prog-county');
+  if(!el || el.disabled || !currentDraft) return;
+
+  el.addEventListener('change', async function(){
+    const box = document.getElementById('prog-county-err');
+    function err(msg){
+      if(!box) return;
+      box.textContent = msg || '';
+      box.style.display = msg ? '' : 'none';
+    }
+    err('');
+    el.disabled = true;
+    try{
+      await apiFetch('/api/perch/enrollments/' + currentDraft.enrollment_id +
+                     '/county',
+                     {method:'POST', body: JSON.stringify({county: el.value})});
+    }catch(e){
+      el.disabled = false;
+      err(userMessage(e, 'Could not save the county. Try again.'));
+      return;
+    }
+    // Re-read rather than filter here. Which programs and which savings rates
+    // the county makes available is the server's answer, and this screen only
+    // shows it.
+    await loadProgramOptions();
+  });
 }
 
 /* THE SAVINGS RATE CHOICE (E3).
@@ -6970,7 +7608,13 @@ function rehydrateDocumentsFromDetail(detail){
 let selfAttestation = {reference: null, occupancy: null, county: '', choice: null,
                        /* Per-county income limits for markets that publish them
                           (VA). Null until a county is chosen; never a default. */
-                       countyIncomeLimits: null};
+                       countyIncomeLimits: null,
+                       /* The qualification ROUTE the rep chose, and the
+                          assistance programs under it. '' and [] mean "not
+                          chosen" - never a default, because a route nobody
+                          picked is the bug this exists to prevent. Only
+                          markets that publish a choice ever set them. */
+                       source: '', programs: []};
 
 async function prepareSelfAttestation(){
   // The proof-document section is NO LONGER HIDDEN here. It used to be, which
@@ -7002,12 +7646,126 @@ async function prepareSelfAttestation(){
       const ctySel = document.getElementById('sa-county');
       if(ctySel) ctySel.value = prior.county;
     }
+    // The route and programs this attestation was submitted under, so a
+    // resumed NJ or MD enrollment shows the rep's own choice rather than an
+    // empty chooser they would have to make again - and possibly differently
+    // from what the customer already attested to.
+    if((prior.lmi_source_selection || []).length){
+      selfAttestation.source = prior.lmi_source_selection[0];
+    }
+    if((prior.lmi_programs || []).length){
+      selfAttestation.programs = prior.lmi_programs.slice();
+    }
     if(prior.status === 'accepted' || prior.status === 'rejected'){
       selfAttestation.choice = prior.status === 'accepted' ? 'below' : 'above';
     }
   }
   if(selfAttestation.reference.already_generated) renderSelfAttestationSent();
   renderSelfAttestation();
+}
+
+/* THE COUNTY ON THE ELIGIBILITY STEP - OWNED OUTRIGHT, EVERY RENDER.
+
+   TWO DIFFERENT REQUIREMENTS WEAR THE SAME NAME, and conflating them is what
+   made this hard to see:
+
+     1. CAPACITY needs a county when Perch restricts some of it by county, so
+        the county decides which programs or rates exist. Asked on Customer &
+        Bill, from /programs. Most locations do not need it - unrestricted
+        capacity is the common case.
+     2. SELF-ATTESTATION needs a county REGARDLESS, because the attestation
+        Perch stores carries one and the income limit is read against it.
+
+   An unrestricted location satisfies (1) by never asking, which leaves (2)
+   with nothing collected - so this control has to be able to ask for itself.
+   The server already says everything needed: `counties` is the market's own
+   controlled list for THIS enrollment's state, `county` and `county_locked`
+   say whether the Perch enrollment is already bound to one.
+
+   WHY IT IS REBUILT FROM SCRATCH EACH TIME. The bound case used to be the
+   only branch that touched the control's options, its disabled flag and its
+   help line, and nothing ever set them back: a later enrollment rendered a
+   repopulated but still-DISABLED selector under the previous enrollment's
+   "submitted for <county>" help text, naming a county from another state. The
+   list itself was also populated only while empty, so it could outlive the
+   state it belonged to. Every branch now sets all four pieces - options,
+   value, disabled, help - so no previous enrollment can leave anything
+   behind. */
+function renderSelfAttestationCounty(ref){
+  const sel = document.getElementById('sa-county');
+  const help = document.getElementById('sa-county-help');
+  if(!sel) return;
+  ref = ref || {};
+  const counties = ref.counties || [];
+  const locked = !!(ref.county_locked && ref.county);
+
+  function setHelp(text){
+    if(!help) return;
+    help.textContent = text || '';
+    help.style.display = text ? '' : 'none';
+  }
+
+  if(locked){
+    // E3.1: a v2 enrollment submitted with a county is BOUND to it. The
+    // income limits have to be read for the county the customer was actually
+    // enrolled under, so the control shows that county and nothing else - a
+    // picker would be an invitation to make the eligibility check disagree
+    // with the enrollment. The backend refuses a different county regardless;
+    // this is so the rep never reaches that refusal.
+    sel.innerHTML = '<option value="' + esc(ref.county) + '">' +
+                    esc(ref.county) + '</option>';
+    sel.value = ref.county;
+    sel.disabled = true;
+    selfAttestation.county = ref.county;
+    setHelp('This enrollment was submitted for ' + ref.county +
+            ', so the income limit is checked for that county.');
+    return;
+  }
+
+  // NOT BOUND: the rep chooses, from the market's controlled list for this
+  // enrollment's state. Never free text, which the API would reject, and
+  // never a county carried over from another enrollment: the list is rebuilt
+  // from what the server just sent.
+  const wanted = selfAttestation.county || '';
+  sel.innerHTML = '<option value="">Select a county…</option>' +
+    counties.map(function(n){
+      return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+  // A county already known for THIS enrollment is preserved - the one the rep
+  // submitted before, restored on resume - but only if the market still
+  // offers it. One from a different state would not be in this list, and
+  // assigning it would silently leave the control on its first option.
+  const offered = counties.filter(function(n){
+    return n.toLowerCase() === wanted.toLowerCase(); })[0];
+  if(offered){
+    sel.value = offered;
+    selfAttestation.county = offered;
+  } else {
+    sel.value = '';
+    if(wanted) selfAttestation.county = '';
+  }
+  // NEVER DISABLE AN EMPTY SELECTOR. There is no state in which the rep
+  // should be shown a county they cannot set and have not got.
+  sel.disabled = false;
+
+  if(!counties.length){
+    // The county is required here and no list came back. Say so rather than
+    // leaving a required field the rep cannot satisfy. No county is invented.
+    const err = document.getElementById('sa-error');
+    if(err){
+      err.textContent = 'The county list is unavailable, so this attestation '
+        + 'cannot be completed right now. The enrollment is unchanged - retry, '
+        + 'or contact support if it persists.';
+      err.style.display = '';
+    }
+    setHelp('');
+    return;
+  }
+  // Said plainly, because the rep may not have been asked for a county at any
+  // earlier step: an unrestricted location never needs one to pick a program.
+  setHelp(sel.value
+    ? ''
+    : 'The income limit depends on the county, so it is needed to complete '
+      + 'the self-attestation.');
 }
 
 function renderSelfAttestation(){
@@ -7027,47 +7785,11 @@ function renderSelfAttestation(){
       return '<option value="' + n + '">' + n
            + (n === 1 ? ' person' : ' people') + '</option>'; }).join('');
   }
-  const ctySel = document.getElementById('sa-county');
-  const counties = ref.counties || [];
-  // E3.1: a v2 enrollment submitted with a county is BOUND to it. The income
-  // limits here have to be read for the county the customer was actually
-  // enrolled under, so the control shows that county and nothing else - a
-  // picker would be an invitation to make the eligibility check disagree with
-  // the enrollment. The backend refuses a different county regardless; this
-  // is so the rep never reaches that refusal.
-  if(ctySel && ref.county_locked && ref.county){
-    ctySel.innerHTML = '<option value="' + esc(ref.county) + '">' +
-                       esc(ref.county) + '</option>';
-    ctySel.value = ref.county;
-    ctySel.disabled = true;
-    selfAttestation.county = ref.county;
-    const cHelp = document.getElementById('sa-county-help');
-    if(cHelp){
-      cHelp.textContent = 'This enrollment was submitted for ' + ref.county +
-                          ', so the income limit is checked for that county.';
-      cHelp.style.display = '';
-    }
-  } else if(ctySel && !ctySel.options.length && counties.length){
-    // CONTROLLED list from the backend - never free text, which the API
-    // would reject.
-    ctySel.innerHTML = '<option value="">Select a county…</option>' + counties.map(
-      function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
-  }
-  if(!counties.length){
-    // County is required and no list came back. Say so rather than rendering an
-    // empty required field the rep cannot satisfy. No county is ever invented.
-    const cErr = document.getElementById('sa-error');
-    if(cErr){
-      cErr.textContent = 'The county list is unavailable, so this attestation '
-        + 'cannot be completed right now. The enrollment is unchanged - retry, '
-        + 'or contact support if it persists.';
-      cErr.style.display='';
-    }
-  }
-  // Re-apply any restored answers AFTER the options exist - setting .value on
-  // an empty <select> does not stick.
+  renderSelfAttestationCounty(ref);
+  // Re-apply the restored household size AFTER its options exist - setting
+  // .value on an empty <select> does not stick. The county does the same for
+  // itself inside renderSelfAttestationCounty(), which owns that control.
   if(occSel && selfAttestation.occupancy) occSel.value = String(selfAttestation.occupancy);
-  if(ctySel && selfAttestation.county) ctySel.value = selfAttestation.county;
   if(selfAttestation.choice){
     document.querySelectorAll('.sa-opt').forEach(function(b){
       b.classList.toggle('selected', b.getAttribute('data-choice') === selfAttestation.choice);
@@ -7080,6 +7802,48 @@ function renderSelfAttestation(){
     onSelfAttestationCounty();
   }
 
+  // The chooser and picker, before the household fields: the route decides
+  // what else the form asks for.
+  renderQualificationRoutes();
+  renderIncomeAnswer(ref);
+}
+
+/* THE INCOME HALF OF THE ELIGIBILITY STEP.
+
+   The threshold figure and the at-or-below answer. Extracted from
+   renderSelfAttestation() so that CHANGING ROUTE redraws it: the route
+   chooser decides whether this half exists at all, and it is the rep's choice
+   that decides which route they are on, so the two have to be re-rendered
+   together. Previously this lived inline and ran only on a full re-render, so
+   a route switch left whatever was last drawn on screen.
+
+   Household size and county are NOT here. Every route needs those. */
+function renderIncomeAnswer(ref){
+  ref = ref || selfAttestation.reference || {};
+  const choiceEl = document.getElementById('sa-choice');
+  const wrap = document.getElementById('sa-threshold-wrap');
+
+  if(!incomeAnswerNeeded()){
+    // On the NJ/MD assistance route there is no threshold to show and nothing
+    // to confirm, so both controls leave the screen rather than standing
+    // there unanswerable.
+    if(wrap) wrap.style.display = 'none';
+    if(choiceEl) choiceEl.style.display = 'none';
+    // A STALE ANSWER MUST NOT SURVIVE THE SWITCH. A rep who answered the
+    // income question and then changed route would otherwise leave 'below' or
+    // 'above' set, and buildSelfAttestationPayload() would send an income
+    // verdict on a route that never asked - which is how an unanswered
+    // question became `qualifies: false`.
+    if(selfAttestation.choice){
+      selfAttestation.choice = null;
+      document.querySelectorAll('.sa-opt').forEach(function(b){
+        b.classList.remove('selected'); });
+    }
+    updateSelfAttestationReady();
+    return;
+  }
+  if(choiceEl) choiceEl.style.display = '';
+
   const cap = document.getElementById('sa-caption');
   // A per-county market has no statewide table caption. Say where the figure
   // comes from instead of leaving the caption blank or showing NY's wording.
@@ -7087,7 +7851,6 @@ function renderSelfAttestation(){
     || (selfAttestation.county
           ? 'Income limit for ' + selfAttestation.county
           : 'Select a county to see the income limit that applies.');
-  const wrap = document.getElementById('sa-threshold-wrap');
   const elThreshold = document.getElementById('sa-threshold');
   if(ref.income_basis === 'per_county'){
     // VA: the limit depends on the county AND the household size, and it comes
@@ -7177,10 +7940,216 @@ function selectSelfAttestationChoice(choice){
   updateSelfAttestationReady();
 }
 
+/* ───────────── THE QUALIFICATION ROUTE, AND ITS PROGRAMS ─────────────
+
+   Rendered entirely from `qualification` on the reference response, which the
+   backend derives from Perch's own self_attestation_options. Nothing here
+   knows a state name, a program name or which markets have a choice.
+
+   Three distinct shapes come out of five live markets:
+
+     no chooser, no picker   NY (publishes nothing), VA (one source type),
+                             MN (requires both - no choice to make)
+     chooser, no picker      MD: one route of two, and `lmi_programs: none`
+                             means no program may be sent on either
+     chooser and picker      NJ: one route of two, and the assistance route
+                             REQUIRES at least one program while the income
+                             route forbids any
+
+   THE PICKER FOLLOWS "REQUIRED", NOT "ALLOWED". Virginia publishes
+   `lmi_programs: optional` with thirteen programs and has never sent one;
+   showing a picker there would change a live market's screen on the strength
+   of a word that means "permitted". So programs_required_for decides. */
+/* The chosen programs, always an array.
+
+   selfAttestation is rebuilt in several places - reset, resume, and by the
+   runtime harnesses that drive this form - and `programs` is newer than all
+   of them. Reading .length off a missing field threw and took the whole
+   attestation form down with it, so the field is read through here rather
+   than touched directly. */
+function chosenPrograms(){
+  const p = selfAttestation && selfAttestation.programs;
+  if(!Array.isArray(p)){
+    if(selfAttestation) selfAttestation.programs = [];
+    return selfAttestation ? selfAttestation.programs : [];
+  }
+  return p;
+}
+
+function qualificationRules(){
+  return (selfAttestation.reference && selfAttestation.reference.qualification)
+      || {source_choice_required: false, sources: [], default_sources: [],
+          programs: [], programs_required_for: {}, programs_allowed_for: {}};
+}
+
+/* The route in force: the rep's pick, or the market's own answer when there
+   is nothing to pick. '' when a choice is required and not yet made. */
+function selectedQualificationSource(){
+  const q = qualificationRules();
+  if(selfAttestation.source) return selfAttestation.source;
+  if(q.source_choice_required) return '';
+  return (q.default_sources || [])[0] || '';
+}
+
+/* DOES THIS ROUTE ASK ABOUT INCOME?
+
+   The income threshold, the at-or-below answer and the readiness gate were
+   written when every market's self-attestation WAS an income attestation, and
+   applied unconditionally. NJ and MD then published an assistance route that
+   does not ask about income, and on it the rep was shown a threshold to
+   confirm, could not satisfy it, and so could never enable the button.
+
+   Answered by the market, not by a state name: income_required_for comes from
+   sa_rules.requires_income_answer() for each route the market offers, and
+   income_required_default from the same rule with no choice made. So NY
+   (nothing published), VA (income) and MN (BOTH required) all answer true and
+   are untouched.
+
+   False while a required choice is unmade: nothing about income is shown
+   until the rep has said which route they are on. */
+function incomeAnswerNeeded(){
+  const q = qualificationRules();
+  if(!q.source_choice_required) return q.income_required_default !== false;
+  const source = selectedQualificationSource();
+  if(!source) return false;
+  return !!(q.income_required_for || {})[source];
+}
+
+function renderQualificationRoutes(){
+  const q = qualificationRules();
+  const wrap = document.getElementById('sa-route-wrap');
+  const routes = document.getElementById('sa-routes');
+  if(!wrap || !routes) return;
+
+  if(!q.source_choice_required){
+    // No choice to make. The block stays off screen and nothing is stored,
+    // so the payload carries whatever the market itself resolves to.
+    wrap.style.display = 'none';
+    routes.innerHTML = '';
+  } else {
+    wrap.style.display = '';
+    const chosen = selfAttestation.source;
+    routes.innerHTML = (q.sources || []).map(function(s){
+      const on = s.value === chosen ? ' selected' : '';
+      return '<button type="button" class="sa-opt' + on + '"'
+           + ' data-source="' + esc(s.value) + '"'
+           + ' onclick="selectQualificationSource(\'' + esc(s.value) + '\')">'
+           + esc(s.label) + '</button>';
+    }).join('');
+  }
+  renderQualificationPrograms();
+}
+
+function renderQualificationPrograms(){
+  const q = qualificationRules();
+  const wrap = document.getElementById('sa-programs-wrap');
+  const host = document.getElementById('sa-programs');
+  const help = document.getElementById('sa-programs-help');
+  if(!wrap || !host) return;
+
+  const source = selectedQualificationSource();
+  const required = !!(q.programs_required_for || {})[source];
+  const programs = q.programs || [];
+
+  if(!source || !required || !programs.length){
+    wrap.style.display = 'none';
+    host.innerHTML = '';
+    // The selection is dropped with the picker. Leaving it would send
+    // programs alongside an income attestation, which NJ forbids - and the
+    // rep would have no way to see that it was still set.
+    if(chosenPrograms().length){
+      selfAttestation.programs = [];
+    }
+    // NO PICKER IS NOT NOTHING TO SAY. A market can accept the
+    // assistance-programs route and publish no programs for it at all
+    // (lmi_programs: none, programs: []). The rep picks that route, no
+    // control appears, and the screen reads as broken - so the absence is
+    // stated instead of left blank. Driven by the market response: the
+    // route's own is_assistance flag (Perch's source vocabulary) and the
+    // published program list. Said only for the assistance route, because on
+    // an income route there were never programs to ask about.
+    renderQualificationProgramsNote(q, source, programs);
+    return;
+  }
+
+  renderQualificationProgramsNote(q, source, programs);
+  wrap.style.display = '';
+  host.innerHTML = programs.map(function(p){
+    const on = chosenPrograms().indexOf(p.value) !== -1;
+    return '<label class="sa-prog"><input type="checkbox"'
+         + ' value="' + esc(p.value) + '"' + (on ? ' checked' : '')
+         + ' onchange="toggleQualificationProgram(\'' + esc(p.value) + '\', this.checked)">'
+         + '<span>' + esc(p.label) + '</span></label>';
+  }).join('');
+  if(help){
+    help.textContent = 'Select every program that applies. At least one is '
+                     + 'required for this qualification route.';
+  }
+}
+
+/* "This route needs no program selection", said once, from the market data.
+
+   Shown when all three hold:
+     * the rep is on a route the market flags as the assistance-programs one
+       (sources[].is_assistance - Perch's own source_types vocabulary, not a
+       market name),
+     * the market publishes no programs for it (programs: []), and
+     * so no picker is rendered.
+
+   Where programs ARE published - New Jersey's
+   `required_with_self_attestation_assistance_programs` - the picker renders
+   and this says nothing, because the picker is the message. On an income
+   route it says nothing either: programs were never part of that question. */
+function renderQualificationProgramsNote(q, source, programs){
+  const note = document.getElementById('sa-programs-note');
+  if(!note) return;
+  const route = ((q.sources || []).filter(function(s){
+    return s.value === source; })[0]) || null;
+  const assistance = !!(route && route.is_assistance);
+  const show = assistance && !(programs || []).length;
+  note.style.display = show ? '' : 'none';
+  note.textContent = show
+    ? 'Customer qualifies through an assistance program. No specific program '
+      + 'selection is required for this market.'
+    : '';
+}
+
+function selectQualificationSource(value){
+  selfAttestation.source = value;
+  renderQualificationRoutes();
+  // The route decides whether the income question applies, so the income half
+  // is redrawn with it. This also drops a stale income answer carried over
+  // from the other route - see renderIncomeAnswer().
+  renderIncomeAnswer();
+  updateSelfAttestationReady();
+}
+
+function toggleQualificationProgram(value, on){
+  const list = chosenPrograms();
+  const at = list.indexOf(value);
+  if(on && at === -1) list.push(value);
+  if(!on && at !== -1) list.splice(at, 1);
+  updateSelfAttestationReady();
+}
+
 function updateSelfAttestationReady(){
   const btn = document.getElementById('sa-submit');
   if(!btn) return;
-  btn.disabled = !(selfAttestation.occupancy && selfAttestation.county && selfAttestation.choice);
+  const q = qualificationRules();
+  const source = selectedQualificationSource();
+  // A market that asks the rep to choose must have an answer before the
+  // button enables - and where that route requires a program, at least one.
+  const routeOk = !q.source_choice_required || !!source;
+  const programsOk = !((q.programs_required_for || {})[source])
+                  || chosenPrograms().length > 0;
+  // THE INCOME ANSWER IS OWED ONLY WHERE THE ROUTE ASKS FOR IT. This was an
+  // unconditional `&& selfAttestation.choice`, which is why the NJ/MD
+  // assistance route could never enable the button: there is no income
+  // question on it, so the answer never arrived. incomeAnswerNeeded() reads
+  // the market, so NY, VA and MN still owe it.
+  const incomeOk = !incomeAnswerNeeded() || !!selfAttestation.choice;
+  btn.disabled = !(selfAttestation.occupancy && selfAttestation.county
+                   && incomeOk && routeOk && programsOk);
 }
 
 /* THE SELF-ATTESTATION PAYLOAD IS MARKET-DRIVEN.
@@ -7201,10 +8170,38 @@ function buildSelfAttestationPayload(){
     occupancy: Number(selfAttestation.occupancy),
     county: selfAttestation.county,
   };
-  if(ref.sends_status === false){
-    payload.qualifies = selfAttestation.choice === 'below';
-  } else {
-    payload.status = selfAttestation.choice === 'below' ? 'accepted' : 'rejected';
+  // THE INCOME VERDICT, only from a route that asked the question.
+  //
+  // Both branches read selfAttestation.choice, and on a route with no income
+  // question that is null - so `below` was false and the payload asserted
+  // `qualifies: false` / `status: "rejected"`: a household declared NOT to
+  // qualify on the strength of a question nobody put to them. Neither key is
+  // sent now, and the backend applies the same rule rather than taking the
+  // browser's word for it.
+  if(incomeAnswerNeeded()){
+    if(ref.sends_status === false){
+      payload.qualifies = selfAttestation.choice === 'below';
+    } else {
+      payload.status = selfAttestation.choice === 'below' ? 'accepted' : 'rejected';
+    }
+  }
+
+  // THE QUALIFICATION ROUTE, only where the market asked for one.
+  //
+  // Sent as the rep's selection, never as a default: for a market with no
+  // choice the key is ABSENT and the backend resolves the route from the
+  // market, which is what keeps NY, VA and MN byte-identical. The programs
+  // key is absent too unless the chosen route requires programs - the picker
+  // is not even rendered otherwise, and renderQualificationPrograms() clears
+  // any stale selection when it hides, so a route switch cannot leave
+  // programs attached to an income attestation.
+  const q = qualificationRules();
+  if(q.source_choice_required && selfAttestation.source){
+    payload.lmi_source_selection = [selfAttestation.source];
+  }
+  if((q.programs_required_for || {})[selectedQualificationSource()]
+     && chosenPrograms().length){
+    payload.lmi_programs = chosenPrograms().slice();
   }
   return payload;
 }

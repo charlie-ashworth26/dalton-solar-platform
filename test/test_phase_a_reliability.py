@@ -374,8 +374,20 @@ def main():
           "perchContext.utilitySlug = e.utility_slug" in JSN)
     check("the capacity ZIP is restored",
           "perchContext.capacityZip = e.service_zip" in JSN)
+    # THE STATE IS RESTORED WITHOUT AN 'NY' FALLBACK.
+    #
+    # This pinned `|| 'NY'`, which was the fix for the state not being
+    # restored at all - and was itself the same bug one layer down, because a
+    # stored address with no state became a New York one here. The restore is
+    # still asserted; the literal it fell back to is now the enrollment's own
+    # resolved market, and blank when even that is unknown.
+    # JSN has every run of whitespace collapsed to one space and wrapped lines
+    # joined, so this is the whole statement as JSN sees it.
     check("the service address STATE is restored",
-          "state.address.state = e.service_address.state || 'NY';" in JSN)
+          "state.address.state = String(e.service_address.state "
+          "|| e.service_state || '').toUpperCase();" in JSN)
+    check("  ...falling back to the market the backend resolved, not to NY",
+          "e.service_address.state || 'NY'" not in JSN)
     check("the meter number is restored",
           "state.customer.meterNumber = e.utility_account.meter_number || '';" in JSN)
 

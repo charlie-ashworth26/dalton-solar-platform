@@ -35,7 +35,7 @@ from flask import current_app, Blueprint, request, jsonify
 
 from auth import require_auth, require_role
 from services import zip_state
-from services.perch import markets, utilities
+from services.perch import markets, utilities, usage_rules
 from services import rep_errors
 from services.perch.errors import PerchValidationError
 
@@ -96,10 +96,46 @@ def utility_account_fields():
     `fields` always starts with account_number. meter_number and
     secondary_account_identifier appear ONLY when the utility requires them, so
     their absence is the answer to "is this field needed?".
+
+    A utility that collects monthly usage also carries a derived `usage_plan`:
+
+        {"months": [{year, month, label, recent}],   newest first
+         "min_annual_usage_kwh", "max_annual_usage_kwh"}
+
+    DERIVED, NOT DECIDED. Every value in it comes out of the `constraints`
+    Perch published on the monthly_usages field, computed by
+    services/perch/usage_rules.py - the same module the enroll path validates
+    against, so the months the screen offers and the months the server accepts
+    cannot drift apart. `recent` marks the months at least one of which must be
+    included (recent_window_months), and the current month appears only once
+    past current_month_cutoff_day.
+
+    It exists for the same reason `sends_status` does on
+    /self-attestation-options: so the browser reads the answer instead of
+    re-deriving a rule, and no window, cutoff or floor is written into the
+    frontend. Omitted entirely for a utility with no monthly_usages field,
+    which is every New York utility.
     """
     utility = request.args.get("utility")
-    return _handled(lambda: markets.utility_account_fields(utility),
-                    rep_errors.ACCOUNT_FIELDS_UNAVAILABLE)
+
+    def fetch():
+        body = markets.utility_account_fields(utility)
+        fields = body.get("fields") or []
+        if not usage_rules.collects_monthly_usage(fields):
+            return body
+        constraints = (usage_rules.monthly_usage_field(fields)
+                       or {}).get("constraints")
+        recent = {(m["year"], m["month"])
+                  for m in usage_rules.recent_window(constraints)}
+        limits = usage_rules.limits_for(constraints, None) or {}
+        return dict(body, usage_plan={
+            "months": [dict(m, recent=(m["year"], m["month"]) in recent)
+                       for m in usage_rules.selectable_months(constraints)],
+            "min_annual_usage_kwh": limits.get("min_annual_usage_kwh"),
+            "max_annual_usage_kwh": limits.get("max_annual_usage_kwh"),
+        })
+
+    return _handled(fetch, rep_errors.ACCOUNT_FIELDS_UNAVAILABLE)
 
 
 @bp.route("/counties", methods=["GET"])
@@ -162,6 +198,28 @@ def self_attestation_options():
         return dict(opts, sends_status=bool(opts["status"]))
 
     return _handled(fetch)
+
+
+@bp.route("/proof-doc-source-types", methods=["GET"])
+@require_auth
+@require_role(*_STAFF)
+def proof_doc_source_types():
+    """GET /api/markets/proof-doc-source-types?utility_slug=xcel-energy-mn
+
+    -> {"utility_name", "source_types": [{value, label}], "source"}
+
+    WHICH PROOF DOCUMENTS THIS MARKET ACCEPTS, from Perch rather than from the
+    local reference table. The table (migration 004) holds New York's list -
+    SNAP, Medicaid, Section 8, SSI, LIHEAP, Lifeline, free/reduced lunch - and
+    Minnesota's overlaps it but is not the same: MinnesotaCare, the Minnesota
+    Family Investment Program and Medicare D-SNP are accepted there and exist
+    nowhere in the NY list, while Lifeline and the school-lunch letter are not.
+
+    Hardcoding a second list would have put the same mistake in twice. The
+    market publishes it, so the market is asked.
+    """
+    utility_slug = request.args.get("utility_slug")
+    return _handled(lambda: markets.proof_doc_source_types(utility_slug))
 
 
 @bp.route("/utility-options", methods=["GET"])
@@ -322,7 +380,11 @@ def _local_fallback_slugs(state):
     """
     if state != "NY":
         return None
-    return [o["value"] for o in utilities.select_options()]
+    # Scoped to NY explicitly. The table gained a `state` column in migration
+    # 017, when Xcel Energy Minnesota became the first non-NY row; without this
+    # filter an out-of-state utility appears in the New York fallback, which is
+    # exactly what happened and what test_availability_utilities caught.
+    return [o["value"] for o in utilities.select_options(state="NY")]
 
 
 @bp.route("/cache", methods=["GET"])

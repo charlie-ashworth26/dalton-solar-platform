@@ -45,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["PERCH_API_MODE"] = "mock"
 
+import _code_only
 import db
 import helpers
 
@@ -105,6 +106,14 @@ def read_only_copy_keys():
     body = body.split("\n};", 1)[0]
     # Top-level keys only: each sits at exactly two spaces of indentation.
     return set(re.findall(r"^  ([a-z_]+): \{", body, re.M))
+
+
+class _Empty:
+    """Stands in for a missing match so a failed search FAILS the check
+    rather than raising AttributeError on .group()."""
+
+    def group(self, _n=0):
+        return "selected"
 
 
 def main():
@@ -302,9 +311,9 @@ def main():
 
     # ═══════════════════════════════════════════════════════════════════
     section("5. THE SELECT DEFAULT NO LONGER OVERWRITES A RESTORED STATE")
-    # #a-state is a <select> whose markup default is NY, so take()'s "empty
-    # means nothing was entered" rule did not hold for it: leaving step 2
-    # before hydrateStep(2) had run wrote NY over a restored VA.
+    # #a-state is a <select>, so take()'s "empty means nothing was entered"
+    # rule did not hold for it: leaving step 2 before hydrateStep(2) had run
+    # wrote the select's current value over a restored VA.
     check("the state select is only captured when the address form is in use",
           "const addressFormInUse = !!(v('a-street') || v('a-city') || v('a-zip'));" in JSN
           and "if(addressFormInUse) take('a-state'," in JSN)
@@ -312,8 +321,30 @@ def main():
           "if(billingFormInUse) take('b-state'," in JSN)
     check("  ...so neither is taken unconditionally any more",
           "take('a-state', function(x){ state.address.state = x; }); take('a-zip'" not in JSN)
-    check("the markup default this protects against is real",
-          '<option value="NY" selected>' in HTML)
+    # THE GUARD IS STILL LOAD-BEARING, for a changed reason.
+    #
+    # This asserted `<option value="NY" selected>` - the markup default the
+    # guard was written against. That default is gone: it relabelled VA and MN
+    # enrollments, and the select now carries a blank option so "not known
+    # yet" is representable.
+    #
+    # The guard did NOT become unnecessary. clearCustomerBillForm() fills the
+    # select with THIS enrollment's resolved state, so between two
+    # enrollments it holds a real state belonging to the previous one - and
+    # the original corruption (open A on step 2, open B resuming elsewhere,
+    # goStep fires the capture before hydrateStep(2) runs for B) would now
+    # write A's state over B's instead of writing NY over VA. Same bug, less
+    # obvious. So what is pinned here is the premise that still holds: the
+    # select is populated from the enrollment rather than left empty.
+    check("the select is populated from the enrollment, so the guard is needed",
+          "const resetState = enrollmentServiceState();" in JSN
+          and "if(el) el.value = resetState;" in JSN)
+    check("  ...and blank is representable, which is what makes it a default",
+          '<option value="">' in HTML)
+    check("  ...while no state is preselected in the markup",
+          "selected" not in (re.search(r'<select id="a-state"[\s\S]*?</select>',
+                                       _code_only.markup_only(HTML))
+                             or _Empty()).group(0))
 
     # ═══════════════════════════════════════════════════════════════════
     section("5b. THE UPLOAD LIST REPORTS REAL PERSISTENCE")

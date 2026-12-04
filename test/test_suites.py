@@ -188,6 +188,51 @@ def test_virginia_enrollment():
     suite.main()
 
 
+def test_monthly_usage_rules():
+    """Monthly usage: the published constraints, as pure injected-date rules."""
+    import test_monthly_usage_rules as suite
+    suite.main()
+
+
+def test_minnesota_enrollment():
+    """Minnesota: account format, premises number, monthly usage, MN proof docs,
+    both self-attestation sources, and the LMI-only-when-returned capacity rule.
+
+    Asserts NY and VA in the same run on purpose: every change Minnesota
+    needed was to a decision those markets share.
+    """
+    import test_minnesota_enrollment as suite
+    suite.main()
+
+
+def test_nj_md_enrollment():
+    """New Jersey and Maryland: the markets where the REP chooses the route.
+
+    Both publish two source types with single_source_type true and an empty
+    required list, so exactly one is sent and the rep picks which - and then
+    NJ REQUIRES an assistance program on that route while MD forbids one on
+    either. That asymmetry is asserted as pairs, and NY, VA and MN are
+    asserted in the same run because every change it needed was to a decision
+    all five markets share.
+    """
+    import test_nj_md_enrollment as suite
+    suite.main()
+
+
+def test_nj_md_staging_defects():
+    """The two defects real NJ/MD staging testing found.
+
+    The county question was declared on a workflow step whose screen no longer
+    renders, so a location where the county decides offered no programs and no
+    way to make them appear - reachable in Minnesota too, which is why the fix
+    is driven by the capacity response rather than by the market. And a market
+    that accepts the assistance-programs route while publishing none for it
+    rendered no control at all.
+    """
+    import test_nj_md_staging_defects as suite
+    suite.main()
+
+
 def test_availability_utilities():
     """Availability step: ZIP -> state -> market-driven utility choices."""
     import test_availability_utilities as suite
@@ -300,22 +345,22 @@ def test_sales_report():
     """Sales reporting totals and the rep-visible breakdown."""
     import test_sales_report as suite
     suite.main()
-
+
 def test_sales_summary():
     """Admin Sales Summary: completed sales only, in the business timezone."""
     import test_sales_summary as suite
     suite.main()
-
+
 def test_or_account_lengths():
     """Orange & Rockland accepts 10 OR 11 digits, on every layer that asks."""
     import test_or_account_lengths as suite
     suite.main()
-
+
 def test_pod_persistence():
     """The NYSEG / RG&E POD ID survives every save, reopen and re-upload."""
     import test_pod_persistence as suite
     suite.main()
-
+
 def test_rep_error_mapping():
     """A rejected enrollment names its cause without naming the partner."""
     import test_rep_error_mapping as suite
@@ -326,7 +371,7 @@ def test_bill_page_integrity():
     """Every page of a multi-page bill survives to submission."""
     import test_bill_page_integrity as suite
     suite.main()
-
+
 def test_bill_ocr_utilities():
     """Reading NYSEG / RG&E / Dominion bills, and the upload left untouched."""
     import test_bill_ocr_utilities as suite

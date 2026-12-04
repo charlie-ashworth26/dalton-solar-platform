@@ -56,14 +56,30 @@ console.log('='.repeat(72));
   check('  ...more than just NY', (opts.match(/<option/g)||[]).length > 40);
   for(const st of ['MA','RI','IL','CA','TX'])
     check(`  ...includes ${st}`, opts.includes(`value="${st}"`));
-  check('NY remains the default selection', /value="NY" selected/.test(opts));
+  // NO PRESELECTION. This asserted `value="NY" selected` while UBS enrolled
+  // New York only, which was right then and became a bug the moment VA and MN
+  // were added: a markup default is indistinguishable from a rep's choice, so
+  // a non-NY enrollment could be relabelled NY by a screen nobody touched.
+  // The state Availability already resolved is applied by hydrateStep().
+  check('NO state is preselected in the markup',
+    !/value="[A-Z]{2}" selected/.test(opts));
+  check('  ...and a blank option exists to represent "not known yet"',
+    /<option value="">/.test(opts));
+  check('  ...for the billing select too',
+    !/value="[A-Z]{2}" selected/.test(
+      (html.match(/<select id="b-state"[\s\S]*?<\/select>/)||[''])[0])
+    && /<select id="b-state"><option value="">/.test(html));
   check('no readonly state input remains', !/id="a-state"[^>]*readonly/.test(html));
   check('collection reads the dropdown, not a constant',
-    /state: \(document\.getElementById\('a-state'\)\.value/.test(src));
+    /state: document\.getElementById\('a-state'\)\.value\.trim\(\)/.test(src));
+  check('  ...with no NY substituted onto a blank one',
+    !/getElementById\('a-state'\)\.value \|\| 'NY'/.test(src));
   check('billing mirrors the service state',
     /getElementById\('b-state'\)\.value = document\.getElementById\('a-state'\)\.value/.test(src));
-  check('hydrate restores the selected state',
-    /getElementById\('a-state'\)\.value = state\.address\.state/.test(src));
+  check('hydrate applies the ENROLLMENT\'s state, not a literal',
+    /getElementById\('a-state'\)\.value = enrollmentServiceState\(\)/.test(src));
+  check('  ...resolved in exactly one place',
+    (src.match(/function enrollmentServiceState\(\)/g)||[]).length === 1);
 
   console.log('\n--- 2. PROGRAM SELECTION consumes the backend ---');
   let e=env([['/programs',{body:{capacity_checked:true,available_programs:[RES],

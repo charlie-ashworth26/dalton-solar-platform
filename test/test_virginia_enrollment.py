@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _ubs_test_db  # noqa: F401  - throwaway database; see test/_ubs_test_db.py
+import _code_only
 os.environ.setdefault("PERCH_API_MODE", "mock")
 
 from app import app
@@ -138,16 +139,37 @@ def _main():
     # ═══════════════════════════════════════════════════════════════════
     section("1. THE SELECTED STATE REACHES THE BACKEND")
 
-    check("the enroll payload sends the SELECTED state, not a literal",
-          "state:state.address.state||'NY'" in JS.replace(" ", ""))
+    # THE LAST 'NY' IS GONE FROM THIS PATH TOO.
+    #
+    # These three checks pinned `|| 'NY'` in the enroll payload and the markup
+    # default behind it, and both were correct for as long as NY was the
+    # default. They are the precise mechanism by which a VIRGINIA enrollment
+    # could be relabelled New York, so for this suite they are now asserted
+    # inverted: no literal in the payload, no preselected option, and the
+    # state resolved from this enrollment in one place.
+    # Searched as CODE: the comments below these lines explain the removed
+    # default and have to quote it. See test/_code_only.py.
+    flat = _code_only.code_only(JS).replace(" ", "")
+    check("the enroll payload sends the RESOLVED state, not a literal",
+          "state:enrollmentServiceState()" in flat)
     check("  ...for the billing address too",
-          "state:state.billing.state||state.address.state||'NY'" in JS.replace(" ", ""))
-    check("  ...and the old hardcoded form is GONE",
-          "city:state.address.city,state:'NY'" not in JS.replace(" ", ""))
-    check("NY remains the default in the initial state",
-          "state:'NY'" in JS.replace(" ", ""))
-    check("  ...and remains the selected option in the markup",
-          '<option value="NY" selected>NY</option>' in HTML)
+          "state:state.billing.state||enrollmentServiceState()" in flat)
+    check("  ...and no 'NY' fallback remains anywhere in it",
+          "||'NY'" not in flat)
+    check("  ...nor the older hardcoded form",
+          "city:state.address.city,state:'NY'" not in flat)
+    check("the initial state carries NO state at all",
+          "state:'NY'" not in flat and "address:{street:'',unit:'',city:'',state:'',zip:''}" in flat)
+    # Comments stripped: the markup comment explains the removed default and
+    # has to quote it, and the removal is what is being asserted.
+    markup = _code_only.markup_only(HTML)
+    import re as _re
+    state_select = _re.search(r'<select id="a-state"[\s\S]*?</select>', markup)
+    check("  ...and the markup preselects nothing",
+          state_select is not None and "selected" not in state_select.group(0))
+    check("  ...offering a blank option instead",
+          state_select is not None
+          and '<option value="">' in state_select.group(0))
     check("VA is selectable", '<option value="VA">VA</option>' in HTML)
 
     eid_va, _ = enroll("va1", "VA", VA_ZIP, VA_SLUG, "Martinsville", VA_CITY_COUNTY,

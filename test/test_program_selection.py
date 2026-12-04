@@ -352,10 +352,17 @@ def main():
     # 013 the additive v2 capacity entries (E2), 014 the capacity county (E2.1),
     # 015 the selected savings rate, and 016 the Central Hudson account-number
     # length - data-only, one column of one row, correcting the 10 that
-    # migration 003 recorded for a utility that issues 11 digits.
+    # migration 003 recorded for a utility that issues 11 digits - and 017
+    # the Minnesota market: the Xcel Energy MN utility row plus the `state`
+    # column perch_utilities needed once it held more than one market. 018
+    # relabels that row "Xcel Energy", since 017 had seeded the state into a
+    # rep-facing label. 019 adds the seven New Jersey and Maryland utilities
+    # (additive INSERTs, no schema change) and 020 records which qualification
+    # route a self-attestation used - two nullable columns, needed because NJ
+    # and MD let the rep choose one and the choice cannot be re-derived.
     #
     # The count stays pinned so an UNANNOUNCED migration still fails here.
-    check("this milestone added no migration of its own", len(migrations) == 16)
+    check("this milestone added no migration of its own", len(migrations) == 20)
 
     print(f"\n{'='*72}\nPROGRAM SELECTION - ALL CHECKS PASSED\n{'='*72}")
 

@@ -21,6 +21,7 @@ Fixtures are keyed by ZIP so tests can assert exact values. The catalog is a
 TEST FIXTURE, not a mirror of Perch's real projects - Perch has ~3,400 NY
 projects with priority stacking and we deliberately do not model them.
 """
+import copy
 import uuid
 from datetime import datetime, timedelta
 
@@ -406,6 +407,116 @@ _V2_FIXTURES = {
             mass_market=[_v2_entry("mass_market", True, 4200, [5.0])],
             lmi=[_v2_entry("lmi", True, 1100, [20.0])]),
     },
+    # ── 554: Xcel Energy MN, AS LIVE STAGING RETURNED IT for 55401 ────────
+    #
+    # Residential only. Unrestricted capacity at 5% AND 8%, plus
+    # county-restricted Residential entries - and ZERO entries for lmi,
+    # lmi_ira, mass_market or commercial_and_industrial.
+    #
+    # The absence is the POINT: no LMI card may appear for this ZIP, and a
+    # fixture that quietly added LMI capacity would hide exactly the behaviour
+    # we were asked to get right.
+    #
+    # ONE DIVERGENCE, STATED. Live staging omitted those four types entirely;
+    # _v2_details() instead fills each absent type with the single
+    # zero-capacity entry the spec guarantees, which is this mock's existing
+    # convention for every other fixture. The OUTCOME is identical - nothing
+    # offers a program whose capacity_available is false - so every rule UBS
+    # applies reads both shapes the same way. It is recorded because it means
+    # this fixture cannot catch a reader that distinguishes "type absent" from
+    # "type present with no capacity". Nothing does today; a reader that
+    # starts to must be tested against a response built without
+    # _v2_details().
+    #
+    # Two unrestricted rates also make this the first NY-or-MN fixture where a
+    # rep must CHOOSE a savings rate - the spec makes savings_percent required
+    # at enroll when more than one applies.
+    "554": {
+        "utility_slug": "xcel-energy-mn",
+        "project_details": _v2_details(
+            residential=[
+                _v2_entry("residential", True, 8200, [5.0, 8.0]),
+                _v2_entry("residential", True, 1500, [12.0],
+                          counties=["Hennepin County"]),
+                _v2_entry("residential", True, 900, [10.0],
+                          counties=["Ramsey County"]),
+            ]),
+    },
+    # ── 551: Xcel Energy MN WITH LMI capacity ─────────────────────────────
+    #
+    # Not something staging returned - no swept ZIP did, which is why
+    # probe_mn_capacity_sweep.py exists. It is here so the MN LMI flow can be
+    # built and tested offline rather than waiting on Perch to seed a project.
+    #
+    # This is a FIXTURE, not a pretence: the runtime rule is still that an LMI
+    # card appears only when the capacity response carries lmi capacity. The
+    # 554 fixture above proves the negative, this one proves the positive, and
+    # neither is forced.
+    "551": {
+        "utility_slug": "xcel-energy-mn",
+        "project_details": _v2_details(
+            residential=[_v2_entry("residential", True, 6400, [5.0])],
+            lmi=[_v2_entry("lmi", True, 2100, [20.0])]),
+    },
+
+    # ══ NEW JERSEY and MARYLAND ═══════════════════════════════════════════
+    # CONFIRMED against Perch STAGING on 2026-11-24 by probe_market_rules.py,
+    # after Perch seeded NJ/MD capacity (NJ: 8 reads of 24; MD: 8 of 32).
+    #
+    # These four REPLACE the invented placeholders that stood here while
+    # staging returned no capacity at all. Every number below was read.
+    #
+    # PSE&G is the shape that matters most: the SAME customer type appears
+    # twice, once unrestricted and once restricted to three counties at a
+    # different rate. So the county changes no program here - both are
+    # available to anyone - it changes the RATE, which is why
+    # county_decides_options() is true and the rep is asked. All six PSE&G
+    # ZIPs that returned capacity returned exactly this.
+    #
+    # The restriction spells counties the way GET /markets/counties?state=NJ
+    # spells them, suffix included ("Mercer County"), so the controlled list
+    # and the restriction match each other exactly. That had NOT been
+    # observed before this probe and is the reason it is recorded here.
+    "071": {                                   # 07102 Newark - CONFIRMED
+        "utility_slug": "pse-g-nj",
+        "project_details": _v2_details(
+            residential=[
+                _v2_entry("residential", True, 230.0, [20.01],
+                          ("Burlington County", "Camden County",
+                           "Mercer County")),
+                _v2_entry("residential", True, 1903.75, [20.0])],
+            lmi=[
+                _v2_entry("lmi", True, 46.4, [20.01],
+                          ("Burlington County", "Camden County",
+                           "Mercer County")),
+                _v2_entry("lmi", True, 678.15, [25.0])]),
+    },
+    # Atlantic City Electric publishes NO residential capacity here - mass
+    # market and LMI only - and no county restrictions at all.
+    "084": {                                   # 08401 Atlantic City - CONFIRMED
+        "utility_slug": "atlantic-city-electric",
+        "project_details": _v2_details(
+            mass_market=[_v2_entry("mass_market", True, 40.0, [20.0])],
+            lmi=[_v2_entry("lmi", True, 185.27, [25.0])]),
+    },
+    # JCP&L publishes all three, and TWO rates on the mass-market one - so the
+    # E3 savings-rate choice is reachable in New Jersey.
+    "077": {                                   # 07701 Red Bank - CONFIRMED
+        "utility_slug": "jersey-central-power-light",
+        "project_details": _v2_details(
+            residential=[_v2_entry("residential", True, 6.73, [10.0])],
+            mass_market=[_v2_entry("mass_market", True, 343.88,
+                                   [21.0, 31.11])],
+            lmi=[_v2_entry("lmi", True, 110.0, [20.0])]),
+    },
+    # MARYLAND returned NO county restrictions anywhere across eight reads.
+    "212": {                                   # 21201 Baltimore - CONFIRMED
+        "utility_slug": "baltimore-gas-electric",
+        "project_details": _v2_details(
+            residential=[_v2_entry("residential", True, 631.39, [10.0])],
+            mass_market=[_v2_entry("mass_market", True, 228.28, [10.0])],
+            lmi=[_v2_entry("lmi", True, 2318.24, [20.0])]),
+    },
 }
 
 # ────────────────────── Market rules (offline fixtures) ──────────────────────
@@ -421,9 +532,145 @@ _V2_FIXTURES = {
 # NY test at a second source of truth.
 _MARKET_UTILITIES = {
     "VA": ["dominion-energy-va"],          # CONFIRMED
+    "MN": ["xcel-energy-mn"],              # CONFIRMED 2026-11-22
+    # CONFIRMED 2026-11-23, in the order staging returned them.
+    "NJ": ["atlantic-city-electric", "jersey-central-power-light",
+           "pse-g-nj"],
+    "MD": ["baltimore-gas-electric", "delmarva-power-md", "pepco-md",
+           "potomac-edison-md"],
 }
 
 _MARKET_ACCOUNT_FIELDS = {
+    # ══ NEW JERSEY ════════════════════════════════════════════════════════
+    # CONFIRMED against Perch staging on 2026-11-23 by probe_market_rules.py.
+    #
+    # Every one of these three publishes a FORMATTED alternative or a range -
+    # not one of them is a single digit count - which is why none has an
+    # account_number_length in perch_utilities (migration 019 records why).
+    "atlantic-city-electric": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "11 or 10 digits",
+         "patterns": ["^[0-9]{11}$", "^[0-9]{10}$"], "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Service Number", "help_text": "22 digits",
+         "patterns": ["^[0-9]{22}$"], "constraints": {}},
+    ],
+    # The 3-3-3-3 grouping is the form printed on the bill. A rep copying it
+    # across with its separators has to be accepted, which is the whole reason
+    # the local integer-length model cannot be the rule here.
+    "jersey-central-power-light": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "12 digits, or grouped 3-3-3-3 with spaces or hyphens",
+         "patterns": ["^[0-9]{12}$",
+                      "^[0-9]{3}[ -][0-9]{3}[ -][0-9]{3}[ -][0-9]{3}$"],
+         "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Customer Number", "help_text": "20 digits",
+         "patterns": ["^[0-9]{20}$"], "constraints": {}},
+    ],
+    # PSE&G NJ's secondary identifier is the only one of the seven with a
+    # PREFIX - PE followed by 18 digits, 20 characters in all.
+    "pse-g-nj": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "11 or 10 digits",
+         "patterns": ["^[0-9]{11}$", "^[0-9]{10}$"], "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "POD ID", "help_text": "PE followed by 18 digits",
+         "patterns": ["^PE[0-9]{18}$"], "constraints": {}},
+    ],
+
+    # ══ MARYLAND ══════════════════════════════════════════════════════════
+    # CONFIRMED against Perch staging on 2026-11-23.
+    "baltimore-gas-electric": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "10 digits",
+         "patterns": ["^[0-9]{10}$"], "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Electric Choice ID", "help_text": "10 digits",
+         "patterns": ["^[0-9]{10}$"], "constraints": {}},
+    ],
+    # THE ONLY UTILITY OF THE SEVEN WITH A THIRD FIELD, and the first anywhere
+    # in UBS whose meter number is NOT numeric: 12 uppercase alphanumerics, or
+    # 3 uppercase letters followed by 9 digits. The enrollment path already
+    # validates meter_number against whatever the market publishes, so no
+    # backend change was needed - but the input was marked
+    # inputmode="numeric", which hands a rep a digits-only keypad for a value
+    # that needs letters. See the market-driven keypad in app.js.
+    "delmarva-power-md": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "11 digits, or grouped 4-4-3 with spaces or hyphens",
+         "patterns": ["^[0-9]{11}$",
+                      "^[0-9]{4}[ -][0-9]{4}[ -][0-9]{3}$"],
+         "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Service Number", "help_text": "22 digits",
+         "patterns": ["^[0-9]{22}$"], "constraints": {}},
+        {"field_type": "meter_number", "field_name": "Meter Number",
+         "help_text": "12 characters: letters and digits, or 3 letters "
+                      "followed by 9 digits",
+         "patterns": ["^[A-Z0-9]{12}$", "^[A-Z]{3}[0-9]{9}$"],
+         "constraints": {}},
+    ],
+    "pepco-md": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "11 digits, or grouped 4-4-3 with spaces",
+         "patterns": ["^[0-9]{11}$", "^[0-9]{4} [0-9]{4} [0-9]{3}$"],
+         "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Service Number", "help_text": "22 digits",
+         "patterns": ["^[0-9]{22}$"], "constraints": {}},
+    ],
+    "potomac-edison-md": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "12 digits, or grouped 3-3-3-3 with spaces or hyphens",
+         "patterns": ["^[0-9]{12}$",
+                      "^[0-9]{3}[ -][0-9]{3}[ -][0-9]{3}[ -][0-9]{3}$"],
+         "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Customer Number", "help_text": "20 digits",
+         "patterns": ["^[0-9]{20}$"], "constraints": {}},
+    ],
+
+    # ── Xcel Energy MN ────────────────────────────────────────────────────
+    # CONFIRMED against Perch staging on 2026-11-22, not copied from the
+    # OpenAPI examples - which said ^[0-9]{10}$ for the account number and were
+    # WRONG. The real format carries a required "51" prefix, an optional
+    # hyphen and a variable-length tail, which is why xcel-energy-mn has no
+    # account_number_length in perch_utilities: an integer cannot express it.
+    #
+    # `constraints` is new in this spec and present on EVERY field. It is {}
+    # for fields that only have a format rule, and for monthly_usages it
+    # carries the months to send and the annual limits per customer type.
+    "xcel-energy-mn": [
+        {"field_type": "account_number", "field_name": "Account Number",
+         "help_text": "Starts with 51, followed by 8 to 11 digits",
+         "patterns": ["^51-[0-9]{8,11}$", "^51[0-9]{8,11}$"],
+         "constraints": {}},
+        {"field_type": "secondary_account_identifier",
+         "field_name": "Premises Number", "help_text": "9 digits",
+         "patterns": ["^[0-9]{9}$"], "constraints": {}},
+        {"field_type": "monthly_usages", "field_name": "Monthly Usages",
+         "help_text": (
+             "Send monthly usage in kWh as month, year and usage_value. "
+             "Include at least one of the last 3 full months. The current "
+             "month counts after day 20. Older months up to 12 months back "
+             "are optional, but the months sent must be continuous: send "
+             "every month from the oldest one through the most recent. The "
+             "annualized usage (the average of the months sent times 12) must "
+             "be within the minimum and maximum for your customer type in "
+             "constraints.customer_types; a type without its own entry uses "
+             "the entry with no customer_type."),
+         "patterns": [],
+         "constraints": {
+             "recent_window_months": 3,
+             "max_months_back": 12,
+             "current_month_cutoff_day": 20,
+             "customer_types": [
+                 {"customer_type": None, "usage_collection_type": "monthly",
+                  "min_annual_usage_kwh": 1000, "max_annual_usage_kwh": None},
+             ],
+         }},
+    ],
     # CONFIRMED: account number accepts 10 OR 12 digits (two alternative
     # patterns, any-one-matches); meter number required at 10 digits; and NO
     # secondary_account_identifier, which the spec expresses by its absence.
@@ -435,12 +682,117 @@ _MARKET_ACCOUNT_FIELDS = {
     ],
 }
 
+# Proof document source types, per UTILITY (not per state).
+#
+# CONFIRMED for Xcel MN against Perch staging on 2026-11-22. These are NOT the
+# NY list in services/lmi_validation.py, and three of them - Medicare D SNP,
+# MinnesotaCare and MFIP - exist in no other market. Hardcoding NY's list for
+# MN would have rejected a Minnesota customer's real proof document.
+#
+# Note the namespace: `proof_doc_*` here, against `self_attestation_*` in
+# self_attestation_options.programs. They are different vocabularies for
+# different steps and must not be mixed.
+_MARKET_PROOF_DOC_SOURCE_TYPES = {
+    # ══ NEW JERSEY and MARYLAND ═══════════════════════════════════════════
+    # CONFIRMED on 2026-11-23, values and all, reconciled against the live
+    # probe: all three NJ utilities publish the same seven, and all four MD
+    # utilities the same three.
+    #
+    # These ten were derived from labels in an earlier pass and every one of
+    # them turned out to match the live value - unlike two of the thirteen NJ
+    # PROGRAM values, which did not. Worth knowing that the convention held
+    # here and broke there: the difference is not something a convention can
+    # tell you, which is why both lists were reconciled rather than one.
+    #
+    # THAT THESE EXIST DOES NOT MEAN A PROOF-DOCUMENT STEP IS REQUIRED. Perch's
+    # `next_step` decides whether an enrollment goes to proof docs or straight
+    # to self-attestation, and UBS follows it - publishing an accepted-document
+    # list is Perch saying what it would take IF it asks, not that it will.
+    "atlantic-city-electric": [
+        {"value": "proof_doc_tanf", "label": "TANF"},
+        {"value": "proof_doc_lifeline_usac", "label": "Lifeline USAC"},
+        {"value": "proof_doc_liheap", "label": "LIHEAP"},
+        {"value": "proof_doc_medicaid", "label": "Medicaid"},
+        {"value": "proof_doc_section_8", "label": "Section 8"},
+        {"value": "proof_doc_snap", "label": "SNAP"},
+        {"value": "proof_doc_ssi", "label": "Supplemental Security Income (SSI)"},
+    ],
+    "baltimore-gas-electric": [
+        {"value": "proof_doc_liheap", "label": "LIHEAP"},
+        {"value": "proof_doc_medicaid", "label": "Medicaid"},
+        {"value": "proof_doc_snap", "label": "SNAP"},
+    ],
+    "xcel-energy-mn": [
+        {"value": "proof_doc_medicaid", "label": "Medicaid"},
+        {"value": "proof_doc_medicare_d_snp", "label": "Medicare D SNP"},
+        {"value": "proof_doc_minnesota_care", "label": "Minnesota Care"},
+        {"value": "proof_doc_minnesota_family_investment_program",
+         "label": "Minnesota Family Investment Program (MFIP)"},
+        {"value": "proof_doc_section_8", "label": "Section 8"},
+        {"value": "proof_doc_snap", "label": "SNAP"},
+        {"value": "proof_doc_ssi", "label": "Supplemental Security Income (SSI)"},
+        {"value": "proof_doc_liheap", "label": "LIHEAP"},
+    ],
+}
+
+# The remaining NJ and MD utilities publish the same list as the first of their
+# state, which is what staging returned. Written as a loop rather than copied
+# six times, so a reconciliation against the probe JSON has one place to edit
+# per state instead of seven.
+for _slug in ("jersey-central-power-light", "pse-g-nj"):
+    _MARKET_PROOF_DOC_SOURCE_TYPES[_slug] = [
+        dict(d) for d in _MARKET_PROOF_DOC_SOURCE_TYPES["atlantic-city-electric"]]
+for _slug in ("delmarva-power-md", "pepco-md", "potomac-edison-md"):
+    _MARKET_PROOF_DOC_SOURCE_TYPES[_slug] = [
+        dict(d) for d in _MARKET_PROOF_DOC_SOURCE_TYPES["baltimore-gas-electric"]]
+
 # CONFIRMED SHAPE: 133 names for VA, 38 of them independent cities spelled with
 # a lowercase "city" suffix. This fixture is a REPRESENTATIVE SLICE of real
 # Virginia counties and independent cities - enough to exercise casing,
 # validation and the city/county distinction offline. It is not Perch's full
 # list; tests that assert the 133/38 counts supply their own stub.
 _MARKET_COUNTIES = {
+    # Minnesota counties in Xcel's territory. A representative slice, enough to
+    # exercise the county-restricted capacity the live probe found at 55401;
+    # Perch's full list is longer. Plain "County" suffixes, unlike Virginia's
+    # independent cities.
+    "MN": [
+        "Hennepin County", "Ramsey County", "Dakota County",
+        "Anoka County", "Washington County", "Stearns County",
+        "Blue Earth County", "Olmsted County",
+    ],
+    # NJ and MD are the COMPLETE lists Perch published, in its order and its
+    # spelling - CONFIRMED 2026-11-24 by probe_market_rules.py (NJ 21, MD 24).
+    # They replace the representative slices that stood here, which omitted
+    # Burlington County: the live PSE&G capacity restricts to it, so a slice
+    # made a restricted program unreachable offline that is reachable in
+    # staging.
+    #
+    # PERCH'S OWN CASING IS NOT CONSISTENT, and is reproduced rather than
+    # tidied: "Baltimore City" has a capital C while "Prince George's county"
+    # has a lowercase one. Matching is case-insensitive, so neither breaks the
+    # lookup - but the value UBS STORES and sends back (to the income-limit
+    # endpoint, and on /enroll) is whichever spelling Perch published, which is
+    # exactly why this fixture must not normalise them.
+    "NJ": [
+        "Atlantic County", "Bergen County", "Burlington County",
+        "Camden County", "Cape May County", "Cumberland County",
+        "Essex County", "Gloucester County", "Hudson County",
+        "Hunterdon County", "Mercer County", "Middlesex County",
+        "Monmouth County", "Morris County", "Ocean County", "Passaic County",
+        "Salem County", "Somerset County", "Sussex County", "Union County",
+        "Warren County",
+    ],
+    "MD": [
+        "Allegany County", "Anne Arundel County", "Baltimore City",
+        "Baltimore County", "Calvert County", "Caroline County",
+        "Carroll County", "Cecil County", "Charles County",
+        "Dorchester County", "Frederick County", "Garrett County",
+        "Harford County", "Howard County", "Kent County",
+        "Montgomery County", "Prince George's county", "Queen Anne's County",
+        "Somerset County", "St. Mary's County", "Talbot County",
+        "Washington County", "Wicomico County", "Worcester County",
+    ],
     "VA": [
         "Accomack County", "Albemarle County", "Fairfax County",
         "Henrico County", "Pittsylvania County",
@@ -452,6 +804,126 @@ _MARKET_COUNTIES = {
 # status array. That empty array is the whole point - it is what tells UBS to
 # omit the `status` key for this market.
 _MARKET_SELF_ATTESTATION_OPTIONS = {
+    # ══ NEW JERSEY ════════════════════════════════════════════════════════
+    # CONFIRMED against Perch staging on 2026-11-23.
+    #
+    # THE FIRST MARKET WHERE THE REP MUST CHOOSE. required_source_types is
+    # EMPTY and single_source_type is true with two source types on offer:
+    # exactly one may be sent and the market does not say which, so the choice
+    # is the rep's. Minnesota, by contrast, names both as required and sends
+    # both; Virginia is single_source_type true with ONE source, so there is
+    # nothing to ask. Three different shapes, one rule in
+    # services/perch/self_attestation_rules.py.
+    #
+    # lmi_programs is `required_with_self_attestation_assistance_programs`,
+    # which carries both halves of the NJ rule in one published value:
+    # programs are REQUIRED on the assistance route and FORBIDDEN on the
+    # income route. Nothing in UBS encodes that as a New Jersey rule.
+    #
+    # ─────────────────────────────────────────────────────────────────────
+    # THE THIRTEEN PROGRAM VALUES ARE CONFIRMED, reconciled against the live
+    # probe on 2026-11-23.
+    #
+    # An earlier version of this block derived them from the labels, because
+    # the first pass at the probe output carried labels only. TWO OF THE
+    # THIRTEEN WERE WRONG:
+    #
+    #   self_attestation_lifeline_utility_assistance
+    #       -> self_attestation_lifeline_utility_assistance_program
+    #   self_attestation_ssi_ssdi
+    #       -> self_attestation_ssi
+    #
+    # The second is the instructive one: the label is "SSI / SSDI" and the
+    # value is just `ssi`. No naming convention would have produced that, and
+    # an assistance-program attestation carrying it would have been rejected
+    # by Perch - the one thing a deriving-from-labels fixture cannot warn you
+    # about.
+    #
+    # Note what did NOT depend on getting these right. Nothing hardcodes a
+    # program value: the picker is populated from whatever the market returns,
+    # the payload carries the rep's selection verbatim, and validation checks
+    # membership of the published set. The wrong spellings were confined to
+    # this fixture and the offline tests reading it, which is why the live
+    # path was correct throughout - and why a fixture that says where its
+    # values came from is worth the lines it takes.
+    # ─────────────────────────────────────────────────────────────────────
+    "NJ": {
+        "state": "NJ",
+        "source_types": ["self_attestation_qualifying_income",
+                         "self_attestation_assistance_programs"],
+        "required_source_types": [],
+        "single_source_type": True,
+        "lmi_programs": "required_with_self_attestation_assistance_programs",
+        "programs": [
+            {"value": "self_attestation_liheap", "label": "LIHEAP"},
+            {"value": "self_attestation_universal_service_fund",
+             "label": "Universal Service Fund"},
+            {"value": "self_attestation_comfort_partners",
+             "label": "Comfort Partners"},
+            {"value": "self_attestation_lifeline_utility_assistance_program",
+             "label": "Lifeline utility assistance program"},
+            {"value": "self_attestation_page", "label": "PAGE"},
+            {"value": "self_attestation_section_8", "label": "Section 8"},
+            {"value": "self_attestation_snap", "label": "SNAP"},
+            {"value": "self_attestation_lifeline_usac", "label": "Lifeline USAC"},
+            {"value": "self_attestation_medicaid", "label": "Medicaid"},
+            # CONFIRMED: the value is `ssi` though the label says SSI / SSDI.
+            {"value": "self_attestation_ssi", "label": "SSI / SSDI"},
+            {"value": "self_attestation_wic", "label": "WIC"},
+            {"value": "self_attestation_tanf", "label": "TANF"},
+            {"value": "self_attestation_lihwap", "label": "LIHWAP"},
+        ],
+        "status": [],
+    },
+
+    # ══ MARYLAND ══════════════════════════════════════════════════════════
+    # CONFIRMED against Perch staging on 2026-11-23.
+    #
+    # THE SAME SOURCE SHAPE AS NEW JERSEY AND THE OPPOSITE PROGRAM RULE, which
+    # is exactly why both are fixtures here and why the difference has its own
+    # regression tests. The rep chooses one route, as in NJ - and then
+    # lmi_programs is `none` with an EMPTY programs list, so no program may be
+    # sent on EITHER route and no picker may be shown on either.
+    #
+    # A market whose published rule is "none" is not the same as a market that
+    # published nothing: this is Perch stating that programs do not apply
+    # here, not Perch being silent.
+    "MD": {
+        "state": "MD",
+        "source_types": ["self_attestation_qualifying_income",
+                         "self_attestation_assistance_programs"],
+        "required_source_types": [],
+        "single_source_type": True,
+        "lmi_programs": "none",
+        "programs": [],
+        "status": [],
+    },
+
+    # ── Minnesota ─────────────────────────────────────────────────────────
+    # CONFIRMED against Perch staging on 2026-11-22.
+    #
+    # The first market that needs BOTH source types: single_source_type is
+    # false and required_source_types holds two values, which is what forced
+    # lmi_source_selection to stop being a hardcoded constant.
+    #
+    # lmi_programs is `derived_from_proof_doc` - a value the spec's own
+    # endpoint prose does not list (it documents only none / optional /
+    # required_with_self_attestation_assistance_programs) though its MN
+    # example and the component schema do. Staging returns it, so it is the
+    # truth. Perch derives the program from the proof document submitted in
+    # the step before, which is why no programs are published and none may be
+    # sent.
+    "MN": {
+        "state": "MN",
+        "source_types": ["self_attestation_qualifying_income",
+                         "self_attestation_assistance_programs"],
+        "required_source_types": ["self_attestation_qualifying_income",
+                                  "self_attestation_assistance_programs"],
+        "single_source_type": False,
+        "lmi_programs": "derived_from_proof_doc",
+        "programs": [],
+        "status": [],
+    },
     "VA": {
         "state": "VA",
         "source_types": ["self_attestation_qualifying_income"],
@@ -507,6 +979,12 @@ _STATE_FOR_UTILITY = {"dominion-energy-va": "VA"}
 for _slug in ("national-grid-ny", "consolidated-edison-ny", "nyseg",
               "orange-and-rockland", "central-hudson-gas-electric"):
     _STATE_FOR_UTILITY[_slug] = "NY"
+# Derived from _MARKET_UTILITIES above rather than listed again, so a
+# utility added to a market fixture cannot be missed here - which is how
+# the county check would silently stop applying to it.
+for _st, _slugs in _MARKET_UTILITIES.items():
+    for _slug in _slugs:
+        _STATE_FOR_UTILITY.setdefault(_slug, _st)
 
 
 def _enroll_422(field, code, message):
@@ -861,8 +1339,24 @@ class PerchMockClient(PerchClient):
         if slug not in _MARKET_ACCOUNT_FIELDS:
             raise PerchNotImplementedError(
                 f"The mock has no account-field fixture for utility {slug!r}.")
+        # Deep-copied: `constraints` is a nested dict, and a shallow dict(f)
+        # would hand callers a reference into the fixture itself.
         return {"utility_name": slug,
-                "fields": [dict(f) for f in _MARKET_ACCOUNT_FIELDS[slug]]}
+                "fields": [copy.deepcopy(f) for f in _MARKET_ACCOUNT_FIELDS[slug]]}
+
+    def get_market_proof_doc_source_types(self, utility_slug: str) -> dict:
+        """GET /markets/proof_doc_source_types?utility=
+
+        A utility with no proof document types returns an EMPTY LIST rather
+        than a 404, per the spec - so an unknown slug is the only error here.
+        """
+        slug = (utility_slug or "").strip()
+        if slug not in _MARKET_PROOF_DOC_SOURCE_TYPES:
+            raise PerchNotImplementedError(
+                f"The mock has no proof-doc fixture for utility {slug!r}.")
+        return {"utility_name": slug,
+                "source_types": [dict(t)
+                                 for t in _MARKET_PROOF_DOC_SOURCE_TYPES[slug]]}
 
     def get_market_counties(self, state: str) -> dict:
         st = self._state_key(state)

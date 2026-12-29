@@ -252,18 +252,45 @@ def _utility_display(slug):
 
 
 def _program_savings(enrollment_id):
-    """Savings percent for THIS enrollment, from data Perch already gave us.
+    """Savings percent for THIS enrollment's selected product, or None.
 
-    Reads two already-persisted values and does no arithmetic of its own:
-      perch_capacity_checks.savings_percent_lmi / _res_commercial   (Perch)
-      perch_workflow_state customer_type from the /enroll response  (Perch)
+    For every capacity check that stored its entries (migration 013 on - every
+    v2 check and every v1 check written since), the figure is the one POST
+    /enroll sends for this enrollment, and so the one on the generated
+    contract: see _selected_product_savings(), which resolves it with the SAME
+    adapter function enroll uses, from the same stored capacity entries, the
+    rep's chosen program, the rep's chosen rate and the customer's county.
 
-    Returns None whenever either input is missing. The UI must then OMIT the
-    field - a guessed or hardcoded discount on a contract summary would be a
-    misrepresentation, not a cosmetic default.
+    A row written before migration 013 has no entries, only the legacy flat
+    columns (one v1 rate per family), and keeps being read exactly as before.
+
+    Once /enroll has SUCCEEDED, the figure is the savings_percent that call
+    sent and Perch accepted (see _contracted_savings), and nothing after that -
+    a new capacity check, a product change, a cleared choice - can move it.
+
+    Returns None whenever the figure cannot be determined. The UI must then
+    OMIT the field - a guessed or generic discount on a contract summary would
+    be a misrepresentation, not a cosmetic default.
+
+    THE BUG THIS FIXES. Every row used to be read from the flat columns,
+    chosen between only by "is this program income-qualified". Those columns
+    hold the LMI and the Residential PROGRAM's rate, and only when that program
+    has exactly one. So an LMI_IRA enrollment was shown the LMI program's rate,
+    a Mass Market enrollment the Residential program's rate, and the rate the
+    rep actually chose (enrollments.selected_savings_percent) was never read -
+    e.g. National Grid with LMI at 10% and LMI_IRA at 20/25%: the summary read
+    10% while the selected product and the contract were 20% or 25%.
     """
+    # SUBMITTED: the rate Perch ACCEPTED at /enroll, frozen. Nothing that
+    # happens to capacity, products or the stored choice afterwards can move a
+    # figure the customer has already been contracted at.
+    contracted = _contracted_savings(enrollment_id)
+    if contracted is not None:
+        return contracted
+
     row = query_one(
-        """SELECT savings_percent_res_commercial, savings_percent_lmi
+        """SELECT savings_percent_res_commercial, savings_percent_lmi,
+                  capacity_entries_json
              FROM perch_capacity_checks
             WHERE enrollment_id = ?
          ORDER BY id DESC LIMIT 1""", (enrollment_id,))
@@ -296,6 +323,26 @@ def _program_savings(enrollment_id):
         customer_type = perch_workflow.last_response_dict(state).get(
             "customer_type")
 
+    if row["capacity_entries_json"]:
+        # The selected PRODUCT's rate, from the stored entries. Never the
+        # family's flat column: see the docstring.
+        percent, customer_type = _selected_product_savings(
+            enrollment_id,
+            row_sel["selected_customer_type"] if row_sel else None,
+            customer_type)
+        if percent is None:
+            return None
+        is_lmi = adapter.is_lmi_customer_type(customer_type)
+        return {
+            "percent": percent,
+            "basis": "lmi" if is_lmi else "residential_commercial",
+            # Additive: the exact program this figure belongs to, so the UI can
+            # match it to the selection rather than only to its family.
+            "customer_type": customer_type,
+        }
+
+    # LEGACY ROW (pre-migration 013): no entries, one v1 rate per family.
+    #
     # E2: LMI_IRA is also an income-qualified program, and `== "LMI"` is
     # FALSE for it - which would have shown an IRA enrollment the residential
     # percentage, the exact bug this function was written to fix, one customer
@@ -314,6 +361,98 @@ def _program_savings(enrollment_id):
         # Which Perch figure this came from, so the UI never has to infer it.
         "basis": "lmi" if is_lmi else "residential_commercial",
     }
+
+
+def _contracted_savings(enrollment_id):
+    """The savings rate a SUBMITTED enrollment was enrolled at, or None.
+
+    Read from the audit record of the successful POST /enroll: adapter.enroll()
+    stores its request summary - the UBS program and the savings_percent it put
+    on the wire - in perch_api_calls, and writes that row with status 200 only
+    after Perch accepted the call. A 4xx/5xx or a token-refresh retry is logged
+    with an error message and is never read here.
+
+    None when there is no successful /enroll yet, or when the call carried no
+    savings_percent (v1 enrollments: v1 ignores the field, so it is not sent).
+    Read-only.
+    """
+    try:
+        call = query_one(
+            """SELECT request_json FROM perch_api_calls
+                WHERE enrollment_id = ? AND operation = 'create_enrollment'
+                  AND status_code = 200 AND error_message IS NULL
+             ORDER BY id DESC LIMIT 1""", (enrollment_id,))
+        if not call or not call["request_json"]:
+            return None
+        summary = json.loads(call["request_json"])
+        if not isinstance(summary, dict):
+            return None
+        value = summary.get("savings_percent")
+        customer_type = summary.get("customer_type")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not customer_type):
+            return None
+        is_lmi = adapter.is_lmi_customer_type(customer_type)
+        return {
+            "percent": float(value),
+            "basis": "lmi" if is_lmi else "residential_commercial",
+            "customer_type": customer_type,
+        }
+    except Exception:  # noqa: BLE001 - a summary figure must never 500 a list
+        return None
+
+
+def _selected_product_savings(enrollment_id, selected_type, enroll_type):
+    """(percent, customer_type) for the selected product, or (None, type).
+
+    selected_type  enrollments.selected_customer_type (the rep's choice)
+    enroll_type    what _program_savings resolved: the choice, else the
+                   customer_type on the /enroll response (a Perch WIRE value -
+                   "Residential" for a Mass Market enrollment)
+
+    Mirrors adapter.enroll() exactly - the same stored capacity check, the same
+    county, the same persisted rate choice, the same resolve_savings_percent()
+    - so the summary shows the number /enroll sends and the contract carries:
+
+      chosen rate still on offer   -> that rate
+      exactly one rate             -> that rate
+      several rates, none chosen   -> None (enroll would refuse too)
+      no rate published            -> None
+      chosen rate no longer offered-> None (enroll would refuse too)
+
+    Read-only. Never raises: a summary figure must not 500 a list.
+    """
+    try:
+        check = adapter.latest_capacity_check(enrollment_id)
+        if not check:
+            return None, enroll_type
+        model = adapter.capacity_model_for(check)
+        decided = query_one(
+            "SELECT service_county, selected_savings_percent FROM enrollments "
+            "WHERE id = ?", (enrollment_id,))
+        county = ((decided["service_county"] if decided else "") or "").strip() or None
+        selected_rate = decided["selected_savings_percent"] if decided else None
+
+        customer_type = selected_type
+        if not customer_type:
+            # No selection persisted: the location's ONE program, exactly as
+            # /enroll resolves it with nothing requested. Several programs ->
+            # fall back to the /enroll response's type, else no figure.
+            try:
+                customer_type, _ = adapter.resolve_customer_type(
+                    model, requested=None, county=county)
+            except adapter.PerchValidationError:
+                customer_type = enroll_type
+        if not customer_type:
+            return None, enroll_type
+
+        value, _ = adapter.resolve_savings_percent(
+            model, customer_type, county=county, selected=selected_rate)
+        if value is None:
+            return None, customer_type
+        return float(value), customer_type
+    except Exception:  # noqa: BLE001 - incl. PerchValidationError: undetermined
+        return None, selected_type or enroll_type
 
 
 @bp.route("", methods=["POST"])

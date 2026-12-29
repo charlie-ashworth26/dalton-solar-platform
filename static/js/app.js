@@ -1307,6 +1307,10 @@ function resetWizardState(){
   selectedProgram = null;
   availablePrograms = [];
   programCommitted = false;
+  // The chosen savings rate is per-enrollment state too; the Review summary
+  // reads it, so it must not carry enrollment A's rate into B.
+  selectedSavingsPercent = null;
+  savingsSelectionRequired = false;
   selfAttestation = {reference: null, occupancy: null, county: '', choice: null,
                      source: '', programs: [],
                      countyIncomeLimits: null};
@@ -6715,7 +6719,10 @@ function formatSavings(programSavings){
   if(!programSavings || typeof programSavings.percent !== 'number') return null;
   const pct = Number(programSavings.percent);
   if(!isFinite(pct) || pct <= 0) return null;
-  const shown = Number.isInteger(pct) ? String(pct) : pct.toFixed(1);
+  // Up to the two decimals Perch publishes, never fewer: toFixed(1) showed a
+  // 31.11% contract as "31.1%" and PSE&G's 20.01% product as "20.0%" - on the
+  // agreement card, beside a Review summary that read 31.11 / 20.01.
+  const shown = String(Math.round(pct * 100) / 100);
   return shown + '% savings';
 }
 
@@ -7484,43 +7491,60 @@ function persistSelectedProgram(customerType){
    Resolution order, identical for live, resumed and completed enrollments:
      1. the persisted selection (enrollments.selected_customer_type)
      2. the live selection held in selectedProgram
-   The percentage is then taken for THAT type only:
-     Residential -> the residential/commercial figure
-     LMI         -> the LMI figure
-   No cross-fallback, and nothing is inferred from program_savings.basis. When
-   no figure exists for the selected type the percent is null and the caller
-   omits it rather than showing a wrong number. */
+   The percentage is then the rate of THAT exact product:
+     1. detail.program_savings - the backend resolves it with the same function
+        POST /enroll uses (rep's chosen rate, else the program's only rate), so
+        it is the figure on the contract
+     2. live, before the detail refresh lands: the chosen rate if that program
+        offers it, else the program's only rate
+   Never a figure from another program in the same family - the old fallback
+   matched only 'LMI' / 'RESIDENTIAL', so LMI_IRA read the LMI program's rate
+   and Mass Market the Residential one. When the rate cannot be determined the
+   percent is null and the caller omits it rather than showing a wrong number. */
+const PROGRAM_LABEL_FALLBACK = {
+  RESIDENTIAL: 'Residential',
+  MASSMARKET: 'Residential (Mass Market)',
+  LMI: 'Residential LMI',
+  LMI_IRA: 'Residential LMI (IRA)',
+};
 function resolveProgramView(){
   const detail = currentEnrollmentDetail || {};
   const type = detail.selected_customer_type
             || (selectedProgram && selectedProgram.customer_type)
             || null;
-  // E2: LMI_IRA is income-qualified, so it reads the LMI figure. `=== 'LMI'`
-  // would have sent it to the residential one - the same class of bug this
-  // function exists to prevent.
+  const T = String(type || '').trim().toUpperCase();
   const isLmi = isLmiCustomerType(type);
+  const sameType = function(p){
+    return !!p && String(p.customer_type || '').trim().toUpperCase() === T;
+  };
+  // The offered program for EXACTLY this type, when the live list is loaded.
+  const program = !T ? null
+    : (sameType(selectedProgram) ? selectedProgram
+       : (availablePrograms.filter(sameType)[0] || null));
 
   let percent = null;
-  // Backend value is authoritative when present - it is keyed to the persisted
-  // selection server-side.
   const ps = detail.program_savings;
-  if(ps && typeof ps.percent === 'number'
-     && (!ps.basis || (ps.basis === 'lmi') === isLmi)){
+  if(T && ps && typeof ps.percent === 'number'
+     && (ps.customer_type
+         ? String(ps.customer_type).trim().toUpperCase() === T
+         // pre-fix backend: only the family can be checked
+         : (!ps.basis || (ps.basis === 'lmi') === isLmi))){
     percent = ps.percent;
   }
-  if(percent === null && availablePrograms.length){
-    // Live fallback: the capacity response for the SELECTED type only.
-    const match = availablePrograms.filter(function(p){
-      return String(p.customer_type).toUpperCase() === (isLmi ? 'LMI' : 'RESIDENTIAL'); })[0];
-    if(match && typeof match.savings_percent === 'number') percent = match.savings_percent;
+  if(percent === null && program){
+    const rates = Array.isArray(program.savings_percents) ? program.savings_percents
+      : (typeof program.savings_percent === 'number' ? [program.savings_percent] : []);
+    if(typeof selectedSavingsPercent === 'number'
+       && rates.indexOf(selectedSavingsPercent) !== -1){
+      percent = selectedSavingsPercent;
+    } else if(rates.length === 1 && typeof rates[0] === 'number'){
+      percent = rates[0];
+    }
   }
-  if(percent === null && selectedProgram
-     && String(selectedProgram.customer_type).toUpperCase() === String(type || '').toUpperCase()
-     && typeof selectedProgram.savings_percent === 'number'){
-    percent = selectedProgram.savings_percent;
-  }
-  return {type: type, isLmi: isLmi, percent: percent,
-          label: type ? (isLmi ? 'Residential LMI' : 'Residential') : null};
+  const label = !T ? null
+    : (program ? programLabel(program)
+       : (PROGRAM_LABEL_FALLBACK[T] || (isLmi ? 'Residential LMI' : 'Residential')));
+  return {type: type, isLmi: isLmi, percent: percent, label: label};
 }
 
 

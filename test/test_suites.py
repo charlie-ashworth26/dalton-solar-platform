@@ -454,3 +454,13 @@ def test_savings_and_utility():
     import importlib
     import test_savings_and_utility as suite
     importlib.reload(suite)
+
+
+def test_review_summary_savings():
+    """Review & Finish summary shows the SELECTED PRODUCT's savings rate - the
+    figure POST /enroll sends - across NY, VA, MN, NJ and MD, including
+    different rates within the same program category (LMI vs LMI_IRA,
+    Residential vs Mass Market, several rates on one program), and no figure
+    at all when it cannot be determined. Forces v2 itself and restores it."""
+    import test_review_summary_savings as suite
+    suite.main()

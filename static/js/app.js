@@ -593,6 +593,7 @@ const Router = {
     if(p === '/customers') return {view: 'customers'};
     if(p === '/reps') return {view: 'reps'};
     if(p === '/sales-report') return {view: 'sales-report'};
+    if(p === '/capacity-report') return {view: 'capacity-report'};
     return {view: 'dashboard'};
   },
 
@@ -664,6 +665,9 @@ function showView(name){
 
   if(name === 'reps') loadReps();
   if(name === 'sales-report') loadSalesReport();
+  // Capacity Report lives in static/js/capacity_report.js; guarded so app.js
+  // runs unchanged wherever that file is not loaded.
+  if(name === 'capacity-report' && typeof loadCapacityReport === 'function') loadCapacityReport();
 
   // Keep the address bar in step. The wizard pushes its own URL from
   // openEnrollment(), which is the only place that knows the enrollment id.
@@ -3315,6 +3319,62 @@ function marketFieldRule(fieldType){
     return f.field_type === fieldType; })[0] || null;
 }
 
+/* XCEL ACCOUNT NUMBERS ARE DIGITS ONLY.
+
+   Xcel prints "51-0099887766-5"; Perch accepts 51 followed by 8-11 digits
+   with at most one dash, so the printed form is rejected - and deleting the
+   trailing "-9" by hand gives a 12-digit number that passes the format check
+   but is the wrong account. Dashes and formatting spaces are removed on
+   paste, on typing and from the bill reader, BEFORE any length limit or
+   validation sees the value. Pasting is intercepted and the whole value set
+   in code, so the field's maxlength can never cut digits off. Leading zeros
+   stay (it is a string). Anything that is not digits once dashes and spaces
+   are gone is left as typed, for validation to report.
+
+   Which utilities this applies to is the SERVER's list
+   (services/account_numbers.py), published on the utility's rule as
+   account_number_digits_only - so no utility is named here. Today that is
+   Xcel only; NJ and MD publish grouped forms with spaces or hyphens as valid
+   and are untouched. */
+function acctIsDigitsOnly(){
+  const rule = (typeof currentUtilityRule === 'function') ? currentUtilityRule() : null;
+  return !!(rule && rule.account_number_digits_only);
+}
+function normalizeAcctValue(value){
+  const raw = String(value == null ? '' : value);
+  if(!acctIsDigitsOnly()) return raw;
+  const stripped = raw.replace(/[\s\-\u2010-\u2015\u2212]/g, '');
+  return /^\d+$/.test(stripped) ? stripped : raw.trim();
+}
+function wireAcctNormalization(){
+  const el = document.getElementById('c-acct');
+  if(!el || el.dataset.acctNormalize) return;
+  el.dataset.acctNormalize = '1';
+  el.addEventListener('paste', function(e){
+    if(!acctIsDigitsOnly()) return;
+    const data = (e.clipboardData || window.clipboardData);
+    const text = data ? data.getData('text') : '';
+    if(!text) return;
+    e.preventDefault();
+    const start = el.selectionStart == null ? el.value.length : el.selectionStart;
+    const end = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const next = normalizeAcctValue(el.value.slice(0, start) + text + el.value.slice(end));
+    el.value = next;                       // set in code: maxlength does not apply
+    try{ el.setSelectionRange(next.length, next.length); }catch(_){}
+    checkBillReady();
+  });
+  el.addEventListener('input', function(){
+    if(!acctIsDigitsOnly()) return;
+    const next = normalizeAcctValue(el.value);
+    if(next !== el.value){
+      const pos = el.selectionStart == null ? next.length : el.selectionStart;
+      const removed = el.value.slice(0, pos).length - normalizeAcctValue(el.value.slice(0, pos)).length;
+      el.value = next;
+      try{ el.setSelectionRange(Math.max(0, pos - removed), Math.max(0, pos - removed)); }catch(_){}
+    }
+  });
+}
+
 function acctLengthOk(rule, value){
   const raw = String(value || '').trim();
 
@@ -3356,6 +3416,7 @@ function configureBillUtilityRules(){
   // The LONGEST accepted length, so a utility that takes 10 OR 11 digits does
   // not stop the rep typing the eleventh.
   acct.maxLength = longest || 20;
+  wireAcctNormalization();
   acct.placeholder = longest ? ('•'.repeat(Math.min(longest, 12))) : 'Utility account number';
   // The LOCAL rule writes this first; refreshAcctHint() below replaces it
   // with the market's own wording once Perch's fields have been fetched.
@@ -3467,18 +3528,20 @@ function renderMonthlyUsage(){
     return;
   }
   wrap.style.display = 'block';
-  const field = marketFieldRule('monthly_usages');
-  if(label) label.textContent = (field && field.field_name) || 'Monthly usage';
+  // PLAIN INSTRUCTIONS, NOT THE API'S. Perch's help_text for this field is
+  // written for integrators (usage_value, constraints.customer_types...) and
+  // is not shown to reps. The accepted months still come from the server's
+  // usage_plan - Perch's recent window and current-month cutoff, applied to
+  // today - so they move on their own and no date is written here. Every
+  // rule behind them (window, continuity, months back, annual limits) is
+  // still enforced by monthlyUsageProblem() and on the server.
+  if(label) label.textContent = 'Monthly Electricity Usage';
   if(intro){
-    const recent = usagePlan.months.filter(function(m){ return m.recent; })
-      .map(function(m){ return m.label; });
-    const parts = [];
-    if(field && field.help_text) parts.push(field.help_text + '.');
-    // The requirement in the rep's terms, built from the months the server
-    // flagged rather than from a number written here.
-    if(recent.length) parts.push('Include at least one of ' + recent.join(', ') + '.');
-    parts.push('Months must run without a gap.');
-    intro.textContent = parts.join(' ');
+    const accepted = acceptedUsageMonthsText(usagePlan.months.filter(function(m){
+      return m.recent; }));
+    intro.innerHTML = esc("Enter the kWh usage from the customer's most recent electric bill.")
+      + '<br>' + esc((accepted ? 'Accepted months: ' + accepted + '. ' : '')
+                     + 'If adding older months, do not skip any months.');
   }
   rows.innerHTML = usagePlan.months.map(function(m){
     const key = monthKey(m);
@@ -3491,6 +3554,22 @@ function renderMonthlyUsage(){
       + ' oninput="onMonthlyUsageInput(\'' + esc(key) + '\', this.value)">'
       + '</div>';
   }).join('');
+}
+
+/* "December, November or October 2026" - or each month with its year when
+   the accepted months span two years ("January 2027, December 2026 or
+   November 2026"). Built from the server's months, newest first. */
+const USAGE_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+                           'August', 'September', 'October', 'November', 'December'];
+function acceptedUsageMonthsText(months){
+  if(!months || !months.length) return '';
+  const oneYear = months.every(function(m){ return m.year === months[0].year; });
+  const names = months.map(function(m, i){
+    const name = USAGE_MONTH_NAMES[Number(m.month) - 1] || m.label;
+    return (!oneYear || i === months.length - 1) ? name + ' ' + m.year : name;
+  });
+  if(names.length === 1) return names[0];
+  return names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
 }
 
 function onMonthlyUsageInput(key, value){
@@ -3525,7 +3604,7 @@ function monthlyUsageProblem(){
   for(let i = 0; i < filled.length; i++){
     const v = String(monthlyUsage[monthKey(filled[i])]).trim();
     if(!/^\d+$/.test(v) || Number(v) <= 0){
-      return filled[i].label + ': usage must be a whole number of kWh above 0';
+      return filled[i].label + ': enter a whole number of kWh, above 0';
     }
   }
   // `months` is newest first, so positions in it are months apart by one.
@@ -3533,14 +3612,13 @@ function monthlyUsageProblem(){
     .sort(function(a, b){ return a - b; });
   for(let i = 1; i < positions.length; i++){
     if(positions[i] !== positions[i - 1] + 1){
-      return 'The months must run without a gap';
+      return 'Fill in every month between the oldest and newest months entered';
     }
   }
   if(months.some(function(m){ return m.recent; })
      && !filled.some(function(m){ return m.recent; })){
-    const names = months.filter(function(m){ return m.recent; })
-      .map(function(m){ return m.label; }).join(', ');
-    return 'Include at least one of these recent months: ' + names;
+    return 'Enter usage for ' + acceptedUsageMonthsText(
+      months.filter(function(m){ return m.recent; }));
   }
   // Perch's own definition: the mean of the months supplied, times twelve.
   const values = filled.map(function(m){
@@ -3550,14 +3628,14 @@ function monthlyUsageProblem(){
   const low = usagePlan.min_annual_usage_kwh;
   const high = usagePlan.max_annual_usage_kwh;
   if(low != null && annual < Number(low)){
-    return 'These months work out to about ' + annual.toLocaleString()
-         + ' kWh a year, below the ' + Number(low).toLocaleString()
-         + ' kWh minimum for this program';
+    return 'Usage is too low: about ' + annual.toLocaleString()
+         + ' kWh a year, under the ' + Number(low).toLocaleString()
+         + ' kWh minimum. Check the kWh entered';
   }
   if(high != null && annual > Number(high)){
-    return 'These months work out to about ' + annual.toLocaleString()
-         + ' kWh a year, above the ' + Number(high).toLocaleString()
-         + ' kWh maximum for this program';
+    return 'Usage is too high: about ' + annual.toLocaleString()
+         + ' kWh a year, over the ' + Number(high).toLocaleString()
+         + ' kWh maximum. Check the kWh entered';
   }
   return null;
 }
@@ -3994,7 +4072,7 @@ async function submitBill(){
 
   state.customer.first = document.getElementById('c-first').value.trim();
   state.customer.last = document.getElementById('c-last').value.trim();
-  state.customer.acct = document.getElementById('c-acct').value.trim();
+  state.customer.acct = normalizeAcctValue(document.getElementById('c-acct').value).trim();
   state.customer.podId = document.getElementById('c-pod').value.trim();
   // Meter number: only utilities whose market rules list it have the field on
   // screen, so this is an empty string for every NY enrollment and is sent as
@@ -4363,7 +4441,14 @@ function applyServerBillFields(body){
   // when BOTH are empty: filling a surname beside a first name the rep typed
   // would be guessing which half of the name they meant.
   const first = document.getElementById('c-first'), last = document.getElementById('c-last');
-  if(fields.account_holder && first && last
+  // A reader that has ALREADY split the name (Xcel prints a middle initial,
+  // which neither UBS nor Perch has a field for) is used as given, with the
+  // same both-empty rule as below.
+  if(fields.first_name && fields.last_name && first && last
+     && !first.value.trim() && !last.value.trim()){
+    if(fillIfEmpty('c-first', fields.first_name)){ filled++; found.first = true; }
+    if(fillIfEmpty('c-last', fields.last_name)){ filled++; found.last = true; }
+  } else if(fields.account_holder && first && last
      && !first.value.trim() && !last.value.trim()){
     const parts = String(fields.account_holder).trim().split(/\s+/);
     if(parts.length > 1){
@@ -4390,8 +4475,26 @@ function applyServerBillFields(body){
     if(key === 'pod_id' && !podLooksValid(currentUtilityRule(), value)) return;
     if((key === 'meter_number' || key === 'account_number')
        && validateMarketAccountField(key, value)) return;
-    if(fillIfEmpty(id, value)){ filled++; found[SERVER_FIELD_TO_PARSE[key]] = true; }
+    const toFill = key === 'account_number' ? normalizeAcctValue(value) : value;
+    if(fillIfEmpty(id, toFill)){ filled++; found[SERVER_FIELD_TO_PARSE[key]] = true; }
   });
+
+  // THE BILL'S MONTH OF USAGE, into the matching month row - only when that
+  // month is one the server's plan offers and the rep has left it empty.
+  // A bill for a month outside the accepted range fills nothing.
+  if(fields.usage_kwh && fields.usage_month && fields.usage_year && usagePlan){
+    const key = fields.usage_year + '-' + String(fields.usage_month).padStart(2, '0');
+    const offered = (usagePlan.months || []).some(function(m){ return monthKey(m) === key; });
+    const current = monthlyUsage[key];
+    if(offered && (current == null || String(current).trim() === '')
+       && /^\d+$/.test(String(fields.usage_kwh)) && Number(fields.usage_kwh) > 0){
+      monthlyUsage[key] = String(fields.usage_kwh);
+      renderMonthlyUsage();
+      markOcrFilled('mu-' + key);
+      filled++;
+      found.usage = true;
+    }
+  }
 
   // THE STATE IS A DROPDOWN, so it is never empty and the emptiness test above
   // cannot protect it. It follows the ADDRESS instead: the state is set only
@@ -4493,8 +4596,12 @@ function renderBillReadPanel(){
     return !!el && el.style.display !== 'none';
   };
   let extra = '';
+  // The market's own name for the identifier (Xcel: "Premises Number"),
+  // as the field label above already uses; POD ID where none is published.
+  const secondaryField = marketFieldRule('secondary_account_identifier');
   if(onScreen('pod-id-field'))
-    extra += row('POD ID', !!p.pod, val('c-pod'), 'Not found — enter manually');
+    extra += row((secondaryField && secondaryField.field_name) || DEFAULT_SECONDARY_ID_LABEL,
+                 !!p.pod, val('c-pod'), 'Not found — enter manually');
   if(onScreen('meter-number-field'))
     extra += row('Meter number', !!p.meter, val('c-meter'), 'Not found — enter manually');
 
@@ -6561,6 +6668,8 @@ function syncAdminNav(){
     const el = document.getElementById(id);
     if(el) el.style.display = isAdmin ? '' : 'none';
   });
+  // Admin AND feature flag: capacity_report.js probes the flag once per user.
+  if(typeof capacityReportSyncNav === 'function') capacityReportSyncNav(isAdmin);
 }
 
 async function loadReps(){
@@ -7049,9 +7158,8 @@ function countyChoiceHtml(body){
         (c === selected ? ' selected' : '') + '>' + esc(c) + '</option>';
     }).join('') +
     '</select>' +
-    '<p class="helper">Some solar capacity at this address is limited to ' +
-    'particular counties, so the programs available depend on where the ' +
-    'customer lives.</p>' +
+    '<p class="helper">Select the customer\'s county to see the available ' +
+    'programs.</p>' +
     '<p class="alert alert-error" id="prog-county-err" style="display:none;"></p>' +
     '</div>';
 }

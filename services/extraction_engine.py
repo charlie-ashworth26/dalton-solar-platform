@@ -28,6 +28,7 @@ number: tesseract's real per-word confidence from image_to_data. pdfplumber has
 no confidence concept, so text-PDF extraction reports None rather than a
 fabricated score.
 """
+import re
 import inspect
 import os
 import shutil
@@ -226,6 +227,11 @@ def extract_with_hint(extractor, file_paths, category="utility_bill",
     return extractor.extract(file_paths, category=category)
 
 
+#: A text PDF whose default reading needs a tighter word-spacing tolerance.
+#: Matched with \s* because the default reading is exactly what squashes it.
+_TIGHT_SPACING_BILL = re.compile(r"xcel\s*energy", re.I)
+
+
 class LocalExtractor(DocumentExtractor):
     """pdfplumber for text PDFs, tesseract for images and scanned PDFs."""
 
@@ -315,6 +321,20 @@ class LocalExtractor(DocumentExtractor):
         except Exception as e:
             return ExtractionResult(ExtractionStatus.UNSUPPORTED, provider=self.name,
                                     issues=[f"Could not open the PDF: {e}"])
+
+        if text and _TIGHT_SPACING_BILL.search(text):
+            # Xcel Energy sets its bills in type so tight that pdfplumber's
+            # default spacing tolerance runs words together ("JORDANQSAMPLE",
+            # "1234TESTINGAVENAPT205"). Re-read with a tighter tolerance. Scoped
+            # to a PDF that names Xcel, so no other utility's text changes.
+            try:
+                with pdfplumber.open(path) as pdf:
+                    tight = "\n".join((page.extract_text(x_tolerance=1) or "")
+                                      for page in pdf.pages[:12]).strip()
+                if tight:
+                    text = tight
+            except Exception:
+                pass                    # keep the default reading
 
         if text:
             # A text PDF. pdfplumber has no confidence concept - report None.

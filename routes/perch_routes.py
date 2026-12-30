@@ -24,6 +24,8 @@ from auth import (require_auth, require_role, require_staff_or_customer,
 from helpers import next_enrollment_code, resolve_stored_path
 from services import audit, status_machine, enrollment_cleanup, zip_state
 from services import rep_errors
+from services.account_numbers import (normalize_account_number,
+                                      DIGITS_ONLY as DIGITS_ONLY_ACCOUNTS)
 from services.perch import adapter, workflow, utilities, markets
 from services.perch import self_attestation_rules as sa_rules
 from services.perch import capacity
@@ -195,6 +197,11 @@ def list_utilities():
                     utilities.account_number_lengths(u["slug"])),
                 "account_number_description":
                     utilities.account_length_description(u["slug"]),
+                # Whether the browser strips dashes and spaces from this
+                # utility's account number as it is pasted or typed. The list
+                # lives in services/account_numbers.py, the same one the save
+                # and enroll paths apply, so the browser names no utility.
+                "account_number_digits_only": u["slug"] in DIGITS_ONLY_ACCOUNTS,
                 "slug_confirmed": bool(u["slug_confirmed"]),
             }
             for u in utilities.all_utilities()
@@ -674,6 +681,13 @@ def create_perch_enrollment(enrollment_id):
             pdf_paths.append(path)
             if cleanup:
                 cleanup_paths.append(cleanup)
+        # Xcel account numbers reach Perch as digits, including one saved
+        # before UBS normalized on save. Every other utility's stored value
+        # is sent unchanged. The payload below still reads utility_accounts.
+        acct = dict(acct)
+        acct["account_number"] = normalize_account_number(
+            acct.get("utility_name") or enrollment["utility_name"],
+            acct["account_number"])
         payload = {
             "email_address": customer["email"],
             "first_name": customer["first_name"],

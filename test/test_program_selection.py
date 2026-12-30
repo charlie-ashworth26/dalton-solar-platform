@@ -361,8 +361,11 @@ def main():
     # route a self-attestation used - two nullable columns, needed because NJ
     # and MD let the rep choose one and the choice cannot be re-derived.
     #
+    # 021 adds the admin-only Capacity Report's own tables (six new tables,
+    # no existing table touched; approved 2026-12-29).
+    #
     # The count stays pinned so an UNANNOUNCED migration still fails here.
-    check("this milestone added no migration of its own", len(migrations) == 20)
+    check("this milestone added no migration of its own", len(migrations) == 21)
 
     print(f"\n{'='*72}\nPROGRAM SELECTION - ALL CHECKS PASSED\n{'='*72}")
 

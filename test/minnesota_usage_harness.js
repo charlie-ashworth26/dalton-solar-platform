@@ -344,14 +344,19 @@ check('  ...each labelled with the month the server named',
       MONTHS.every((m) => rowsHtml.includes(m.label)));
 check('  ...and the recent ones marked as such',
       (rowsHtml.match(/<em>recent<\/em>/g) || []).length === 3);
-check('the section is titled with the market field name',
-      el('monthly-usage-label').textContent === 'Monthly Usages');
+// Xcel QoL (2026-12-29): the section uses plain rep-facing instructions
+// instead of Perch's integrator help text. The months named still come from
+// the server's plan (its recent flags), never from a date written in app.js.
+const introHtml = el('monthly-usage-intro').innerHTML;
+check('the section is titled for reps: Monthly Electricity Usage',
+      el('monthly-usage-label').textContent === 'Monthly Electricity Usage');
 check('the guidance names the recent months the server flagged',
-      /November 2026/.test(el('monthly-usage-intro').textContent)
-      && /September 2026/.test(el('monthly-usage-intro').textContent));
-check('  ...and repeats the market help text rather than inventing one',
-      el('monthly-usage-intro').textContent.includes(
-        'Enter the kWh from the bill for each month'));
+      introHtml.includes('Accepted months: November, October or September 2026.'));
+check('  ...says where the figure comes from and not to skip months',
+      introHtml.includes('most recent electric bill')
+      && introHtml.includes('do not skip any months'));
+check('  ...and does not show the integrator help text',
+      !introHtml.includes('Enter the kWh from the bill for each month'));
 check('no month outside the plan is offered',
       !/December 2026/.test(rowsHtml) && !/May 2026/.test(rowsHtml));
 
@@ -373,14 +378,14 @@ setUsage([['2026-06', 900], ['2026-07', 900], ['2026-08', 900]]);
 reasons = missingReasons();
 check('a set with no recent month is refused',
       !continueEnabled()
-      && reasons.some((r) => /at least one of these recent months/.test(r)));
+      && reasons.some((r) => /^Enter usage for /.test(r)));
 check('  ...naming the months that would do',
-      reasons.some((r) => /November 2026/.test(r) && /September 2026/.test(r)));
+      reasons.some((r) => /November, October or September 2026/.test(r)));
 
 setUsage([['2026-11', 900], ['2026-09', 900]]);
 reasons = missingReasons();
 check('a gap in the middle is refused',
-      !continueEnabled() && reasons.some((r) => /without a gap/.test(r)));
+      !continueEnabled() && reasons.some((r) => /every month between/.test(r)));
 setUsage([['2026-11', 900], ['2026-10', 900], ['2026-09', 900]]);
 check('  ...and filling the gap clears it', continueEnabled());
 
@@ -388,7 +393,7 @@ setUsage([['2026-11', 50]]);
 reasons = missingReasons();
 check('a set below the published annual floor is refused',
       !continueEnabled()
-      && reasons.some((r) => /below the 1,000 kWh minimum/.test(r)));
+      && reasons.some((r) => /under the 1,000 kWh minimum/.test(r)));
 check('  ...stating the annualized figure it worked out',
       reasons.some((r) => /600 kWh a year/.test(r)));
 check('  ...which is the mean times twelve, not the sum',

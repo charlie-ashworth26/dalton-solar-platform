@@ -746,6 +746,17 @@ def update_enrollment(enrollment_id):
             rows = u.pop("monthly_usages")
             u["historical_usage_json"] = (
                 json.dumps(rows) if isinstance(rows, list) and rows else None)
+        # XCEL ACCOUNT NUMBERS ARE STORED AS DIGITS. A pasted "51-0099887766-5"
+        # becomes "5100998877665" here, whichever client sent it. Scoped to
+        # Xcel inside normalize_account_number(); every other utility's value
+        # is stored exactly as before. A display mask is not digits and passes
+        # through untouched, so the mask protection below still sees it.
+        if u.get("account_number"):
+            from services.account_numbers import normalize_account_number
+            row = query_one("SELECT utility_name FROM enrollments WHERE id = ?",
+                            (enrollment_id,))
+            slug = u.get("utility_name") or (row["utility_name"] if row else None)
+            u["account_number"] = normalize_account_number(slug, u["account_number"])
         current = query_one("SELECT * FROM enrollments WHERE id=?", (enrollment_id,))
         if current["utility_account_id"]:
             # WRITE ONLY WHAT THE CALLER SUPPLIED, exactly as the customer

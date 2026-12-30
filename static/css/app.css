@@ -2568,3 +2568,35 @@ img,svg,table{max-width:100%;}
 @media (min-width:1200px){
   .ss-grid{grid-template-columns:repeat(4,1fr);}
 }
+
+/* ═══════════════════════════ CAPACITY REPORT (admin) ═══════════════════════════
+   State tabs, then one expandable row per utility. Built from existing
+   components (ss-seg, data-table, status-pill); new classes are prefixed cr-. */
+.cr-tabs{margin-bottom:var(--s4);flex-wrap:wrap;}
+.cr-utils{display:flex;flex-direction:column;gap:var(--s2);}
+.cr-util{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  transition:border-color var(--dur-base) var(--ease), box-shadow var(--dur-base) var(--ease);}
+.cr-util:hover{border-color:var(--border-strong);}
+.cr-util.is-open{box-shadow:var(--shadow);border-color:var(--border-strong);}
+.cr-util-head{appearance:none;border:0;background:transparent;width:100%;cursor:pointer;
+  font:inherit;color:inherit;text-align:left;display:flex;align-items:center;
+  justify-content:space-between;gap:var(--s3);padding:var(--s4);flex-wrap:wrap;}
+.cr-util-head:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:var(--radius);}
+.cr-util-name{font-weight:var(--w-bold);font-size:var(--t-h3);color:var(--ink);min-width:0;}
+.cr-util-right{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;}
+.cr-util-count{font-size:var(--t-sm);color:var(--ink-muted);}
+.cr-util-right .status-pill{height:24px;min-height:0;padding-top:0;padding-bottom:0;}
+.cr-chev{width:18px;height:18px;color:var(--ink-faint);transition:transform var(--dur-base) var(--ease);}
+.cr-util.is-open .cr-chev{transform:rotate(180deg);}
+.cr-util-body{padding:0 var(--s4) var(--s4);}
+.cr-note{font-size:var(--t-sm);color:var(--ink-muted);margin:0 0 var(--s3);}
+.cr-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.data-table th.cr-num{text-align:right;}
+.cr-muted{color:var(--ink-faint);}
+.cr-table td{vertical-align:top;}
+.cr-empty-title{font-family:var(--font-display);font-weight:var(--w-bold);font-size:var(--t-h3);
+  color:var(--ink);margin:0 0 var(--s1);}
+@media (max-width:599px){
+  .cr-num{text-align:left;}
+  .cr-util-right{width:100%;justify-content:space-between;}
+}

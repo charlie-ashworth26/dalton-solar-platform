@@ -407,9 +407,12 @@ def main():
         # 018 relabels that row "Xcel Energy": 017 seeded the state into a
         # rep-facing label, which is the one thing display_name_for_slug()
         # exists to strip. Data-only, one column of one row.
-        check("migration count is 20 (019 NJ/MD utilities, 020 attestation route)",
+        # 021 adds the admin-only Capacity Report's own tables: six new
+        # tables, no existing table touched.
+        check("migration count is 21 (019 NJ/MD utilities, 020 attestation route, "
+              "021 capacity report)",
               query_one(
-                  "SELECT COUNT(*) n FROM schema_migrations")["n"] == 20)
+                  "SELECT COUNT(*) n FROM schema_migrations")["n"] == 21)
 
     # ═══════════════════════════════════════════════════════
     section("2d. REAL STAGING RESPONSES — savings pinned to the right field")

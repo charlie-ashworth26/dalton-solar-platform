@@ -1,0 +1,1831 @@
+{
+ "_about": "Read-only Perch PRODUCTION market responses captured 2026-12-29 by probe_capacity_geography.py (capacity_geo_production_sweep_20261229_182320.json): 37 GETs, 5 utility lists and 32 capacity reads, two ZIPs per utility. Contains market data only - no customer data. The 10 HTTP 503 bodies were not captured by the probe, so they are recorded here as body null.",
+ "captured_at": "2026-12-29T23:23:20Z",
+ "host": "https://api.perchenergy.com",
+ "calls": [
+  {
+   "endpoint": "utilities",
+   "params": {
+    "state": "NY"
+   },
+   "http_status": 200,
+   "duration_ms": 672,
+   "content_type": "application/json",
+   "body": {
+    "state": "NY",
+    "utilities": [
+     "central-hudson-gas-electric",
+     "consolidated-edison-ny",
+     "national-grid-ny",
+     "nyseg",
+     "orange-and-rockland",
+     "pse-g-ny",
+     "rochester-gas-electric"
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "central-hudson-gas-electric",
+    "zip_code": "12601"
+   },
+   "http_status": 200,
+   "duration_ms": 656,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1498.31,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1028.22,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "central-hudson-gas-electric",
+    "zip_code": "12401"
+   },
+   "http_status": 200,
+   "duration_ms": 547,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1498.31,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1028.22,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "consolidated-edison-ny",
+    "zip_code": "10001"
+   },
+   "http_status": 200,
+   "duration_ms": 453,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 160.1,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 386.23,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "consolidated-edison-ny",
+    "zip_code": "11201"
+   },
+   "http_status": 200,
+   "duration_ms": 547,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 160.1,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 386.23,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "national-grid-ny",
+    "zip_code": "12207"
+   },
+   "http_status": 200,
+   "duration_ms": 282,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 3000.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 3158.58,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 792.18,
+      "savings_percents": [
+       20.0,
+       25.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 6535.14,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": [
+       "Fulton County",
+       "Herkimer County",
+       "Lewis County",
+       "Montgomery County",
+       "Oneida County",
+       "Otsego County",
+       "Schoharie County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 50.04,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "national-grid-ny",
+    "zip_code": "13202"
+   },
+   "http_status": 200,
+   "duration_ms": 546,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 3000.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 3158.58,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 792.18,
+      "savings_percents": [
+       20.0,
+       25.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 6535.14,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": [
+       "Fulton County",
+       "Herkimer County",
+       "Lewis County",
+       "Montgomery County",
+       "Oneida County",
+       "Otsego County",
+       "Schoharie County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 50.04,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "nyseg",
+    "zip_code": "13901"
+   },
+   "http_status": 200,
+   "duration_ms": 422,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 6108.17,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "nyseg",
+    "zip_code": "12901"
+   },
+   "http_status": 200,
+   "duration_ms": 500,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 6108.17,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "orange-and-rockland",
+    "zip_code": "10901"
+   },
+   "http_status": 200,
+   "duration_ms": 516,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1978.26,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 303.02,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "orange-and-rockland",
+    "zip_code": "10940"
+   },
+   "http_status": 200,
+   "duration_ms": 594,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1978.26,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 303.02,
+      "savings_percents": [
+       5.0,
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pse-g-ny",
+    "zip_code": "11801"
+   },
+   "http_status": 503,
+   "duration_ms": 515,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pse-g-ny",
+    "zip_code": "11743"
+   },
+   "http_status": 503,
+   "duration_ms": 438,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "rochester-gas-electric",
+    "zip_code": "14604"
+   },
+   "http_status": 200,
+   "duration_ms": 500,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 168.29,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 55.0,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "rochester-gas-electric",
+    "zip_code": "14424"
+   },
+   "http_status": 200,
+   "duration_ms": 531,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 168.29,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 55.0,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "utilities",
+   "params": {
+    "state": "VA"
+   },
+   "http_status": 200,
+   "duration_ms": 344,
+   "content_type": "application/json",
+   "body": {
+    "state": "VA",
+    "utilities": [
+     "dominion-energy-va"
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "dominion-energy-va",
+    "zip_code": "23219"
+   },
+   "http_status": 200,
+   "duration_ms": 547,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1864.6,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1184.0,
+      "savings_percents": [
+       20.0,
+       25.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "dominion-energy-va",
+    "zip_code": "22401"
+   },
+   "http_status": 200,
+   "duration_ms": 515,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1864.6,
+      "savings_percents": [
+       10.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1184.0,
+      "savings_percents": [
+       20.0,
+       25.0
+      ]
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "utilities",
+   "params": {
+    "state": "MN"
+   },
+   "http_status": 200,
+   "duration_ms": 313,
+   "content_type": "application/json",
+   "body": {
+    "state": "MN",
+    "utilities": [
+     "xcel-energy-mn"
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "xcel-energy-mn",
+    "zip_code": "55401"
+   },
+   "http_status": 200,
+   "duration_ms": 656,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Kandiyohi County",
+       "Meeker County",
+       "Morrison County",
+       "Pope County",
+       "Sherburne County",
+       "Stearns County",
+       "Todd County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 265.03,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Freeborn County",
+       "Mower County",
+       "Rice County",
+       "Steele County",
+       "Waseca County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 720.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "McLeod County",
+       "Nicollet County",
+       "Renville County",
+       "Scott County",
+       "Sibley County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 110.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Mille Lacs County",
+       "Morrison County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 203.96,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "McLeod County",
+       "Meeker County",
+       "Renville County",
+       "Sibley County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 125.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Benton County",
+       "Hennepin County",
+       "Isanti County",
+       "Mille Lacs County",
+       "Sherburne County",
+       "Stearns County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 67.99,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1997.52,
+      "savings_percents": [
+       5.0,
+       8.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Isanti County",
+       "Kanabec County",
+       "Pine County",
+       "Washington County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 70.57,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Goodhue County",
+       "Olmsted County",
+       "Wabasha County",
+       "Winona County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 140.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "Dakota County",
+       "Hennepin County",
+       "Le Sueur County",
+       "Rice County",
+       "Scott County",
+       "Sibley County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 38.2,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "Hennepin County",
+       "McLeod County",
+       "Meeker County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 40.81,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Douglas County",
+       "Kandiyohi County",
+       "Meeker County",
+       "Morrison County",
+       "Pope County",
+       "Sherburne County",
+       "Stearns County",
+       "Todd County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 2.17,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Carver County",
+       "Hennepin County",
+       "McLeod County",
+       "Meeker County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 35.24,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 4809.91,
+      "savings_percents": [
+       10.0,
+       15.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": [
+       "Big Stone County",
+       "Chippewa County",
+       "Lac qui Parle County",
+       "Renville County",
+       "Swift County",
+       "Yellow Medicine County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 25.0,
+      "savings_percents": [
+       10.25
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "xcel-energy-mn",
+    "zip_code": "56301"
+   },
+   "http_status": 200,
+   "duration_ms": 594,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Kandiyohi County",
+       "Meeker County",
+       "Morrison County",
+       "Pope County",
+       "Sherburne County",
+       "Stearns County",
+       "Todd County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 265.03,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Freeborn County",
+       "Mower County",
+       "Rice County",
+       "Steele County",
+       "Waseca County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 720.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "McLeod County",
+       "Nicollet County",
+       "Renville County",
+       "Scott County",
+       "Sibley County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 110.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Mille Lacs County",
+       "Morrison County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 203.96,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "McLeod County",
+       "Meeker County",
+       "Renville County",
+       "Sibley County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 125.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Benton County",
+       "Hennepin County",
+       "Isanti County",
+       "Mille Lacs County",
+       "Sherburne County",
+       "Stearns County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 67.99,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1997.52,
+      "savings_percents": [
+       5.0,
+       8.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Isanti County",
+       "Kanabec County",
+       "Pine County",
+       "Washington County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 70.57,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Goodhue County",
+       "Olmsted County",
+       "Wabasha County",
+       "Winona County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 140.0,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "Dakota County",
+       "Hennepin County",
+       "Le Sueur County",
+       "Rice County",
+       "Scott County",
+       "Sibley County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 38.2,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Carver County",
+       "Hennepin County",
+       "McLeod County",
+       "Meeker County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 40.81,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Benton County",
+       "Douglas County",
+       "Kandiyohi County",
+       "Meeker County",
+       "Morrison County",
+       "Pope County",
+       "Sherburne County",
+       "Stearns County",
+       "Todd County",
+       "Wright County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 2.17,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "residential",
+      "county_restriction": [
+       "Anoka County",
+       "Carver County",
+       "Hennepin County",
+       "McLeod County",
+       "Meeker County",
+       "Sherburne County",
+       "Stearns County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 35.24,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 4809.91,
+      "savings_percents": [
+       10.0,
+       15.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": [
+       "Big Stone County",
+       "Chippewa County",
+       "Lac qui Parle County",
+       "Renville County",
+       "Swift County",
+       "Yellow Medicine County"
+      ],
+      "capacity_available": true,
+      "capacity_available_kw": 25.0,
+      "savings_percents": [
+       10.25
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "utilities",
+   "params": {
+    "state": "MD"
+   },
+   "http_status": 200,
+   "duration_ms": 312,
+   "content_type": "application/json",
+   "body": {
+    "state": "MD",
+    "utilities": [
+     "baltimore-gas-electric",
+     "delmarva-power-md",
+     "pepco-md",
+     "potomac-edison-md"
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "baltimore-gas-electric",
+    "zip_code": "21201"
+   },
+   "http_status": 200,
+   "duration_ms": 578,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 168.31,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1797.59,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "baltimore-gas-electric",
+    "zip_code": "21040"
+   },
+   "http_status": 200,
+   "duration_ms": 547,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 168.31,
+      "savings_percents": [
+       5.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1797.59,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "delmarva-power-md",
+    "zip_code": "21801"
+   },
+   "http_status": 503,
+   "duration_ms": 516,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "delmarva-power-md",
+    "zip_code": "21601"
+   },
+   "http_status": 503,
+   "duration_ms": 484,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pepco-md",
+    "zip_code": "20850"
+   },
+   "http_status": 503,
+   "duration_ms": 516,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pepco-md",
+    "zip_code": "20774"
+   },
+   "http_status": 503,
+   "duration_ms": 547,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "potomac-edison-md",
+    "zip_code": "21701"
+   },
+   "http_status": 503,
+   "duration_ms": 469,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "potomac-edison-md",
+    "zip_code": "21740"
+   },
+   "http_status": 503,
+   "duration_ms": 453,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "utilities",
+   "params": {
+    "state": "NJ"
+   },
+   "http_status": 200,
+   "duration_ms": 297,
+   "content_type": "application/json",
+   "body": {
+    "state": "NJ",
+    "utilities": [
+     "atlantic-city-electric",
+     "jersey-central-power-light",
+     "pse-g-nj"
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "atlantic-city-electric",
+    "zip_code": "08401"
+   },
+   "http_status": 503,
+   "duration_ms": 500,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "atlantic-city-electric",
+    "zip_code": "08210"
+   },
+   "http_status": 503,
+   "duration_ms": 547,
+   "content_type": null,
+   "body": null
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "jersey-central-power-light",
+    "zip_code": "07701"
+   },
+   "http_status": 200,
+   "duration_ms": 515,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 130.0,
+      "savings_percents": [
+       21.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "jersey-central-power-light",
+    "zip_code": "07960"
+   },
+   "http_status": 200,
+   "duration_ms": 547,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 130.0,
+      "savings_percents": [
+       21.0
+      ]
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pse-g-nj",
+    "zip_code": "07102"
+   },
+   "http_status": 200,
+   "duration_ms": 625,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1637.38,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 499.1,
+      "savings_percents": [
+       25.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "capacity",
+   "params": {
+    "utility_name": "pse-g-nj",
+    "zip_code": "08608"
+   },
+   "http_status": 200,
+   "duration_ms": 485,
+   "content_type": "application/json",
+   "body": {
+    "project_details": [
+     {
+      "customer_type": "residential",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 1637.38,
+      "savings_percents": [
+       20.0
+      ]
+     },
+     {
+      "customer_type": "lmi",
+      "county_restriction": null,
+      "capacity_available": true,
+      "capacity_available_kw": 499.1,
+      "savings_percents": [
+       25.0
+      ]
+     },
+     {
+      "customer_type": "lmi_ira",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "mass_market",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     },
+     {
+      "customer_type": "commercial_and_industrial",
+      "county_restriction": null,
+      "capacity_available": false,
+      "capacity_available_kw": 0.0,
+      "savings_percents": []
+     }
+    ]
+   }
+  }
+ ]
+}

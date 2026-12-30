@@ -170,8 +170,10 @@ console.log('='.repeat(72));
         !/Availability step/i.test(ui));
   check('  ...and that sentence is gone from the application entirely',
         !/County field is on the Availability step/.test(src));
-  check('the rep is told WHY the county decides',
-        /limited to particular counties/i.test(ui));
+  // Approved wording (2026-12-29): an instruction rather than an explanation.
+  check('the rep is told to pick the county to see the programs',
+        ui.includes("Select the customer\'s county to see the available programs.")
+        || ui.includes("Select the customer's county to see the available programs."));
   check('no program card is drawn while the county is unknown',
         !/class="pg(?:"| )/.test(ui));
 

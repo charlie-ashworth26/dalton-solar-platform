@@ -17,6 +17,7 @@ from routes import signing_routes, qa_routes, developer_routes, submission_route
 from routes import access_routes
 from routes import report_routes, project_routes, perch_routes
 from routes import market_routes
+from routes import capacity_report_routes
 
 
 def create_app():
@@ -48,6 +49,9 @@ def create_app():
     # Read-only market rules (/api/markets/*). Additive: no existing blueprint,
     # route or URL changes, and nothing on the NY enrollment path calls it.
     app.register_blueprint(market_routes.bp)
+    # Admin-only Capacity Report (/api/admin/capacity-report/*). Additive and
+    # off unless CAPACITY_REPORT_ENABLED is set: every route answers 404 then.
+    app.register_blueprint(capacity_report_routes.bp)
 
     _configure_logging(app)
     _configure_proxy(app)
@@ -89,6 +93,7 @@ def create_app():
     @app.route("/customers", methods=["GET"])
     @app.route("/reps", methods=["GET"])
     @app.route("/sales-report", methods=["GET"])
+    @app.route("/capacity-report", methods=["GET"])
     def app_route(enrollment_id=None):
         return render_template("index.html")
 

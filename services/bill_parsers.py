@@ -73,6 +73,8 @@ _BRAND_SIGNALS = {
     "dominion-energy-va":     ((r"DominionEnergy\.com", 5), (r"DOMINION ENERGY VIRGINIA", 5),
                                (r"\bDominion Energy\b", 2)),
     "national-grid-ny":       ((r"nationalgridus\.com", 5), (r"\bNational Grid\b", 1)),
+    # \s* because pdfplumber can return Xcel's tightly set type as "XCELENERGY".
+    "xcel-energy-mn":         ((r"xcelenergy\.com", 5), (r"\bXCEL\s*ENERGY\b", 1)),
 }
 
 #: A document is only treated as a bill when it carries at least one of these.
@@ -167,10 +169,16 @@ def validate_account(value, rules=None):
     published field rules (VA), passed in by the caller so this module reads
     no database of its own. Every validator here takes (value, rules) so the
     dispatch table below cannot pair one with the wrong argument order.
+
+    `account_patterns` (Xcel) are matched against the DIGITS, the normalized
+    form UBS stores and sends; `account_lengths` are counted on them.
     """
     d = _digits(value)
     if not d:
         return False
+    patterns = (rules or {}).get("account_patterns")
+    if patterns:
+        return any(re.fullmatch(p, d) for p in patterns)
     allowed = (rules or {}).get("account_lengths")
     if allowed:
         return len(d) in set(allowed)
@@ -216,6 +224,11 @@ DEFAULT_RULES = {
     "rochester-gas-electric": {"account_lengths": (11,), "pod_length": 15,
                                "pod_prefix": "R01"},
     "dominion-energy-va":     {"account_lengths": (10, 12), "meter_lengths": (10,)},
+    # Xcel: Perch publishes ^51-?[0-9]{8,11}$ (confirmed against staging
+    # 2026-11-22); the digits-only form is the one UBS stores. The secondary
+    # identifier is the 9-digit Premises Number, carried as pod_id like every
+    # other secondary identifier.
+    "xcel-energy-mn":         {"account_patterns": (r"51\d{8,11}",), "pod_length": 9},
 }
 
 
@@ -326,6 +339,207 @@ def _parse_dominion(t):
     return out
 
 
+_DIRECTIONALS = {"N", "S", "E", "W", "NE", "NW", "SE", "SW"}
+_UNIT_WORDS = {"APT", "APARTMENT", "UNIT", "STE", "SUITE", "BLDG", "FL", "RM", "#"}
+
+
+def _title(value):
+    """'MINNEAPOLIS' -> 'Minneapolis'; keeps O'Neil / Smith-Jones readable."""
+    out = []
+    for word in (value or "").split():
+        parts = re.split(r"([-'])", word.lower())
+        out.append("".join(p[:1].upper() + p[1:] if p not in ("-", "'") else p
+                           for p in parts))
+    return " ".join(out)
+
+
+def _title_street(value):
+    """'1234 TESTING AVE N' -> '1234 Testing Ave N'. Directionals stay capitals."""
+    words = []
+    for w in (value or "").split():
+        words.append(w.upper() if w.upper() in _DIRECTIONALS or any(ch.isdigit() for ch in w)
+                     else _title(w))
+    return " ".join(words)
+
+
+def usage_month_for_period(start, end):
+    """The calendar month a bill's service period belongs to.
+
+    Perch takes usage as a calendar month and year and does not define how a
+    billing period that spans two months maps to one. UBS uses the month that
+    holds MOST of the service days, and the later month on a tie. For the
+    usual ~30-day period ending after the middle of a month this is the month
+    the period ends in: 09/21-10/20 is October.
+    Returns (month, year) or None for dates it cannot read.
+    """
+    from datetime import date, timedelta
+    try:
+        if end < start or (end - start).days > 62:
+            return None
+    except TypeError:
+        return None
+    counts = {}
+    d = start
+    while d <= end:
+        counts[(d.year, d.month)] = counts.get((d.year, d.month), 0) + 1
+        d += timedelta(days=1)
+    (year, month), _ = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
+    return month, year
+
+
+def _date(text):
+    """'10/20/26' or '10/20/2026' -> date, else None."""
+    from datetime import date
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})", (text or "").strip())
+    if not m:
+        return None
+    mo, da, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if yr < 100:
+        yr += 2000
+    try:
+        return date(yr, mo, da)
+    except ValueError:
+        return None
+
+
+def _parse_xcel(t):
+    """Xcel Energy Minnesota (residential electric bill).
+
+    Anchors, all printed labels:
+
+        "SERVICE ADDRESS ACCOUNT NUMBER DUE DATE <NAME> ..."   page 1 header
+        account printed "51-##########-#" in the header, coupon and footers
+        "SERVICE ADDRESS: <street> [unit] <CITY>, <ST> <ZIP>"  page 2
+        "PREMISES NUMBER: #########"                            page 2
+        "Electricity Service MM/DD/YY - MM/DD/YY <n> kWh"       page 1 summary
+        "Total Energy Actual <n> kWh"                           page 2 meter
+
+    MONTHLY USAGE is the Electricity Service total in the summary, checked
+    against page 2's Total Energy when both are printed; if they disagree the
+    usage is AMBIGUOUS and not offered. The Summer/Winter energy-charge split,
+    the daily average, the meter number and every other kWh figure on the
+    bill are never candidates: each pattern requires its own label.
+
+    The rules tolerate missing spaces (\\s*) because pdfplumber can run
+    Xcel's tightly set words together; extraction re-reads such a PDF with a
+    tighter spacing setting, and OCR text has spaces, but a squashed line
+    must still never produce a WRONG value - at worst nothing.
+    """
+    out = {}
+    ambiguous = []
+
+    # Account: every printed "51-...-." occurrence must agree.
+    accts = {_digits(a) for a in re.findall(r"\b(51-\d{6,12}-\d)\b", t)}
+    if not accts:
+        # The whole run or nothing: the match may not end where more digits
+        # (or a space then more digits) follow, so it can never be a prefix.
+        m = re.search(r"ACCOUNT\s*NUMBER\s*:?\s*(51[\d -]{8,16}\d)(?![\d-]|\s\d)", t, re.I)
+        if m:
+            accts = {_digits(m.group(1))}
+    if len(accts) == 1:
+        out["account_number"] = accts.pop()
+    elif len(accts) > 1:
+        ambiguous.append("account_number")
+
+    # Name: the capitalised words after the page-1 header, ending at the
+    # first token that is not a capitalised word (the account number, the
+    # house number, or OCR noise from the logo). The payment coupon prints
+    # the same name directly before the service street's house number; when
+    # both are read they must agree, or the name is not offered.
+    #
+    # The coupon only CONFIRMS: OCR can put a stray word in front of it ("WE
+    # JORDAN Q SAMPLE"), so it agrees when it ends with the header's name and
+    # vetoes only when it does not. It is never used on its own.
+    header = re.search(r"SERVICE\s*ADDRESS\s*ACCOUNT\s*NUMBER\s*DUE\s*DATE\s+"
+                       r"([A-Z][A-Z.'-]*(?:\s+[A-Z][A-Z.'-]*){1,4}?)(?=\s+[^A-Z\s]|\s*$)", t)
+    coupon = re.search(r"payable\s*to\s*XCEL\s*ENERGY\b.{0,80}?\b"
+                       r"([A-Z][A-Z.'-]*(?:\s+[A-Z][A-Z.'-]*){1,5}?)\s+\d+\s+[A-Z]", t)
+    name = header.group(1).strip() if header else None
+    if name and coupon and not (" " + coupon.group(1).strip()).endswith(" " + name):
+        ambiguous.append("account_holder")
+        name = None
+    if name:
+        out["account_holder"] = name
+        parts = name.split()
+        out["first_name"] = _title(parts[0])
+        out["last_name"] = _title(parts[-1])
+        middle = parts[1:-1]
+        if len(middle) == 1 and len(middle[0].rstrip(".")) == 1:
+            out["middle_initial"] = middle[0].rstrip(".")
+
+    # Service address. Printed up to three times: page 1's header block,
+    # page 1's payment coupon, and page 2's labelled "SERVICE ADDRESS:" line.
+    # Every copy that is read must agree, or the address is not offered: OCR
+    # can misread one copy (a house number, a unit) while the others are
+    # right, and a wrong address must never be filled. A bill with only page
+    # 1 still yields the address from the header and coupon.
+    street_re = (rf"(\d+[A-Z0-9 .'#-]*?{_STREET_SUFFIX}"
+                 r"(?:\s+(?:N|S|E|W|NE|NW|SE|SW))?"
+                 r"(?:\s+(?:APT|APARTMENT|UNIT|STE|SUITE|BLDG|FL|RM|#)\s*[A-Z0-9-]{1,8})?)")
+    city_re = r"([A-Z][A-Z .'-]*?),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b"
+    candidates = []
+    m = re.search(rf"SERVICE\s*ADDRESS:\s*{street_re}\s+{city_re}", t)
+    if m:
+        candidates.append(m.groups())
+    header = re.search(r"SERVICE\s*ADDRESS\s*ACCOUNT\s*NUMBER\s*DUE\s*DATE\s+(.{0,260})", t)
+    if header:
+        m = re.search(rf"^[A-Z][A-Z.' -]*?\s(?:51-[\d -]+?\s+\d{{1,2}}/\d{{1,2}}/\d{{4}}\s+)?"
+                      rf"{street_re}(?:\s+51-[\d -]+?\s+\d{{1,2}}/\d{{1,2}}/\d{{4}})?\s+{city_re}",
+                      header.group(1))
+        if m:
+            candidates.append(m.groups())
+    m = re.search(rf"payable\s*to\s*XCEL\s*ENERGY\b.{{0,120}}?[A-Z]\s+{street_re}\s+{city_re}", t)
+    if m:
+        candidates.append(m.groups())
+    readings = set()
+    for street_raw, city, st, zip5 in candidates:
+        street, unit = split_unit(street_raw)
+        readings.add((_title_street(street), unit, _title(city.strip()), st, zip5))
+    if len(readings) == 1:
+        street, unit, city, st, zip5 = readings.pop()
+        out["service_street"] = street
+        if unit:
+            out["service_unit"] = unit
+        out["service_city"] = city
+        out["service_state"] = st
+        out["service_zip"] = zip5
+    elif len(readings) > 1:
+        ambiguous.append("service_street")
+
+    pods = set(re.findall(r"PREMISES?\s*NUMBER\s*:?\s*(\d{9})\b", t, re.I))
+    if len(pods) == 1:
+        out["pod_id"] = pods.pop()
+    elif len(pods) > 1:
+        ambiguous.append("pod_id")
+
+    # Usage: the Electricity Service line, confirmed by Total Energy.
+    services = set(re.findall(
+        r"Electricity\s*Service\s*(\d{1,2}/\d{1,2}/\d{2,4})\s*-\s*(\d{1,2}/\d{1,2}/\d{2,4})"
+        r"\s*([\d,]+)\s*kWh", t, re.I))
+    totals = {int(v.replace(",", "")) for v in re.findall(
+        r"Total\s*Energy\s*(?:Actual|Estimated|Estimate)?\s*([\d,]+)\s*kWh", t, re.I)}
+    if len(services) == 1:
+        start, end, kwh = services.pop()
+        kwh = int(kwh.replace(",", ""))
+        period = usage_month_for_period(_date(start), _date(end))
+        if totals and totals != {kwh}:
+            ambiguous.append("usage_kwh")
+        elif period and kwh > 0:
+            out["usage_kwh"] = kwh
+            out["usage_month"], out["usage_year"] = period
+    elif len(services) > 1:
+        ambiguous.append("usage_kwh")
+
+    m = re.search(r"STATEMENT\s*DATE\s*(?:AMOUNT\s*DUE\s*)?(?:\d{6,12}\s+)?"
+                  r"(\d{1,2}/\d{1,2}/\d{4})", t, re.I)
+    if m and _date(m.group(1)):
+        out["statement_date"] = _date(m.group(1)).isoformat()
+
+    if ambiguous:
+        out["_ambiguous"] = ambiguous
+    return out
+
+
 #: Which extractor serves which utility. National Grid is deliberately absent:
 #: its fields keep coming from the original parse_utility_bill() rules, which
 #: are working and are not touched by this module.
@@ -333,12 +547,18 @@ _EXTRACTORS = {
     "nyseg": _parse_avangrid,
     "rochester-gas-electric": _parse_avangrid,
     "dominion-energy-va": _parse_dominion,
+    "xcel-energy-mn": _parse_xcel,
 }
 
 #: Every field this module can offer. Order is the order a rep reads the form.
 FIELDS = ("account_holder", "service_street", "service_unit", "service_city",
           "service_state", "service_zip", "account_number", "pod_id",
-          "meter_number")
+          "meter_number",
+          # Xcel only, so far: the name already split (the bill prints a middle
+          # initial, which UBS and Perch have no field for), the month of usage
+          # the bill covers, and the statement date it was issued on.
+          "first_name", "last_name", "middle_initial",
+          "usage_kwh", "usage_month", "usage_year", "statement_date")
 
 #: Identifiers that must pass the utility's own rule before being offered.
 _VALIDATED = {"account_number": validate_account,

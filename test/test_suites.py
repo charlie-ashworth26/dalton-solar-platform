@@ -464,3 +464,31 @@ def test_review_summary_savings():
     at all when it cannot be determined. Forces v2 itself and restores it."""
     import test_review_summary_savings as suite
     suite.main()
+
+
+def test_capacity_report_step1():
+    """Capacity Report Step 1: migration 021 (additive, idempotent), the
+    refresh on production-captured answers (21 requests, 16 utilities), raw
+    capture through the real requests stack, every failure path keeping the
+    previous figures, the refresh lock and its recovery, assumption storage,
+    and independence from the enrollment flow."""
+    import test_capacity_report_step1 as suite
+    suite.main()
+
+def test_capacity_report_step2():
+    """Capacity Report Step 2: refresh locking across separate worker
+    processes, conservative 503 classification (figures never zeroed by a
+    temporary failure), the kW -> kWh -> enrollment calculations and their
+    labelling, the report model on production-captured answers (totals by
+    Perch type, utility-wide only, nothing counted twice), and the admin-only
+    routes behind the off-by-default flag."""
+    import test_capacity_report_step2 as suite
+    suite.main()
+
+def test_xcel_enrollment_improvements():
+    """Xcel Energy MN quality-of-life: the bill reader on a synthetic Xcel
+    bill (text PDF with run-together words, and OCR), never guessing an
+    ambiguous value, the usage-month convention, digits-only account numbers
+    stored and sent for Xcel only, and no change to other utilities."""
+    import test_xcel_enrollment_improvements as suite
+    suite.main()
